@@ -1,0 +1,8 @@
+/target/
+/.tools/
+node_modules/
+dist/
+.harbor/
+artifacts/
+*.log
+.DS_Store

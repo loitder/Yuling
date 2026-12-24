@@ -1,0 +1,19 @@
+[package]
+name = "yl-node-api"
+description = "Generated Protobuf and tonic gRPC bindings for Yuling southbound Node API v1"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+prost.workspace = true
+tonic.workspace = true
+tonic-prost.workspace = true
+
+[build-dependencies]
+protox.workspace = true
+tonic-prost-build.workspace = true
+
+[lints]
+workspace = true

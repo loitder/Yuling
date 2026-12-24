@@ -1,0 +1,15 @@
+[package]
+name = "yl-agent"
+description = "Minimal static PID 1 guest daemon inside Yuling Firecracker MicroVMs"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[target.'cfg(target_os = "linux")'.dependencies]
+anyhow.workspace = true
+libc.workspace = true
+yl-proto.workspace = true
+
+[lints]
+workspace = true

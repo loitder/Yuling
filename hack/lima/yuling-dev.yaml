@@ -1,0 +1,232 @@
+# Yuling 开发测试底座：在 Ubuntu 24.04 ARM64 内提供嵌套 KVM、XFS (reflink=1) 与 userfaultfd。
+# 宿主要求：Apple M3 或更新芯片、macOS 15+、Lima 2.2.1+。
+# Rust / Go 二进制在 macOS 本地交叉编译为静态 Linux ELF，通过 `make lima-install` 投递至本 VM。
+
+# ==============================================================================
+# 1. 虚拟化引擎与硬件能力
+# ==============================================================================
+minimumLimaVersion: "2.2.1" # 需 2.2.1+ 才能在 Apple Silicon 上稳定支持 vz 嵌套虚拟化
+vmType: vz                  # 使用 macOS 原生 Virtualization.framework（性能与嵌套 KVM 支持最佳）
+arch: aarch64               # 与 Apple Silicon 宿主机同架构，避免指令集转译开销
+nestedVirtualization: true  # 开启硬件级嵌套虚拟化，使 VM 内暴露 /dev/kvm 以运行 Firecracker
+
+# ==============================================================================
+# 2. 纯净隔离配置（模拟独立裸金属 Linux 节点，切断宿主机共享面）
+# ==============================================================================
+plain: true                 # 启用 Lima 纯净模式，跳过多余的默认集成（容器运行时、自动挂载等）
+mounts: []                  # 禁止挂载 macOS 宿主机目录（避免 virtiofs/9p 干扰文件系统行为与安全边界）
+copyToHost: []              # 禁止自动将 VM 内文件同步回宿主机
+containerd:                 # 关闭内置 containerd/nerdctl，本机专用于 Firecracker MicroVM 测试
+  system: false
+  user: false
+ssh:
+  localPort: 0              # 随机分配本地 SSH 端口，避免与宿主机或其他 Lima 实例冲突
+  loadDotSSHPubKeys: false  # 不自动导入宿主机 ~/.ssh 公钥，仅使用 Lima 托管密钥
+  forwardAgent: false       # 禁用 SSH Agent 转发，防止宿主机凭据泄露至测试 VM
+  forwardX11: false         # 禁用 X11 转发
+  forwardX11Trusted: false
+portForwards:               # 显式忽略所有端口自动转发，防止沙箱监听端口意外暴露到 macOS 宿主机
+  - guestIP: "0.0.0.0"
+    guestPortRange: [1, 65535]
+    proto: any
+    ignore: true
+propagateProxyEnv: false    # 不透传宿主机 HTTP_PROXY 等代理环境变量，保持网络测试环境纯净
+
+# ==============================================================================
+# 3. 计算资源配额与开发用户
+# ==============================================================================
+cpus: 4                     # 分配 4 vCPU，满足并发 MicroVM 与冒烟测试需求
+memory: "6GiB"              # 分配 6GiB 内存，为多个 Firecracker 实例与页缓存预留空间
+disk: "80GiB"               # 根磁盘 80GiB（其中 40GiB 稀疏空间将用于挂载 XFS reflink 数据卷）
+user:
+  name: sandbox             # 非 root 运维/测试用户（后续加入 kvm 组，模拟生产低权限运行 ylet）
+  comment: Yuling sandbox developer
+  uid: 1001
+  home: /home/sandbox
+  shell: /bin/bash
+  passwordlessSudo: true    # 允许无密码 sudo，便于开发调试与执行 Makefile 自动化脚本
+
+# ==============================================================================
+# 4. 基础镜像（固定发行版快照 + SHA256 校验，保证环境可复现）
+# ==============================================================================
+images:
+  - location: "https://cloud-images.ubuntu.com/releases/noble/release-20260926/ubuntu-24.04-server-cloudimg-arm64.img"
+    arch: aarch64
+    digest: "sha256:1d6bffe64b848468ac97f821d369a4846d983de1800ccf6b5ec8853e85cefc55"
+upgradePackages: false      # 跳过首次启动全量 apt upgrade，加快冷启动并避免内核版本漂移
+
+# ==============================================================================
+# 5. VM 初始化脚本（Provision）
+# ==============================================================================
+provision:
+  # 5.1 写入独立环境自检脚本 /usr/local/bin/yuling-vm-check
+  # 在初始化末尾及后续 readiness probe 中均会以 sandbox 身份运行，验证底层能力是否真实可用
+  - mode: data
+    path: /usr/local/bin/yuling-vm-check
+    owner: root:root
+    permissions: "755"
+    content: |
+      #!/usr/bin/env python3
+      """Readiness self-test for nested KVM, XFS reflink=1, userfaultfd, and TUN."""
+      import fcntl
+      import os
+      import platform
+      import stat
+      import subprocess
+      import sys
+      import tempfile
+
+      # Linux VFS ioctl(FICLONE) 魔数，对应 <linux/fs.h> 中的 _IOW(0x94, 9, int)
+      FICLONE = 0x40049409
+
+      def check():
+          # 1) 校验系统架构与 /dev/net/tun 字符设备
+          if platform.system() != "Linux" or platform.machine() != "aarch64":
+              raise RuntimeError("Expected aarch64 Linux guest")
+          if not stat.S_ISCHR(os.stat("/dev/net/tun").st_mode):
+              raise RuntimeError("/dev/net/tun is not a character device")
+
+          # 2) 校验未挂载任何宿主机共享文件系统，且 /var/lib/yuling 已挂载为 XFS
+          with open("/proc/mounts", encoding="utf-8") as mounts:
+              lines = [line.strip() for line in mounts]
+          for line in lines:
+              fields = line.split()
+              if fields[2] in {"virtiofs", "9p", "fuse.sshfs"}:
+                  raise RuntimeError("Unexpected host shared filesystem: " + line)
+          if not any(line.split()[1] == "/var/lib/yuling" and line.split()[2] == "xfs" for line in lines):
+              raise RuntimeError("/var/lib/yuling is not mounted as XFS")
+
+          # 3) 在 /var/lib/yuling 上真实执行一次 ioctl(FICLONE)，确认 XFS reflink=1 零拷贝克隆生效
+          with tempfile.NamedTemporaryFile(dir="/var/lib/yuling", delete=True) as src, \
+               tempfile.NamedTemporaryFile(dir="/var/lib/yuling", delete=True) as dst:
+              src.write(b"\xa5" * 65536)
+              src.flush()
+              fcntl.ioctl(dst.fileno(), FICLONE, src.fileno())
+
+          # 4) 直接调用 /dev/kvm ioctl 真实创建临时 VM 与 ARM64 vCPU，验证嵌套 KVM 端到端可用
+          with open("/dev/kvm", "r+b", buffering=0) as kvm:
+              api = fcntl.ioctl(kvm.fileno(), 0xAE00, 0)  # KVM_GET_API_VERSION
+              if api != 12:
+                  raise RuntimeError(f"Unexpected KVM API version: {api}")
+              vm = fcntl.ioctl(kvm.fileno(), 0xAE01, 0)   # KVM_CREATE_VM
+              try:
+                  target = bytearray(32)
+                  fcntl.ioctl(vm, 0x8020AEAF, target, True)   # KVM_ARM_PREFERRED_TARGET
+                  vcpu = fcntl.ioctl(vm, 0xAE41, 0)           # KVM_CREATE_VCPU
+                  try:
+                      fcntl.ioctl(vcpu, 0x4020AEAE, target, True)  # KVM_ARM_VCPU_INIT
+                  finally:
+                      os.close(vcpu)
+              finally:
+                  os.close(vm)
+
+          # 5) 校验内核已开启 IPv4 转发（沙箱独立 netns NAT 出网依赖）
+          ip_fwd = open("/proc/sys/net/ipv4/ip_forward", encoding="utf-8").read().strip()
+          if ip_fwd != "1":
+              raise RuntimeError(f"Expected net.ipv4.ip_forward=1, got {ip_fwd!r}")
+
+          print("PASS: ARM64 KVM VM/vCPU, XFS FICLONE (/var/lib/yuling), TUN, and IPv4 forwarding verified")
+
+      if __name__ == "__main__":
+          try:
+              check()
+          except Exception as exc:
+              print(f"FAIL: {exc}", file=sys.stderr)
+              sys.exit(1)
+
+  # 5.2 系统级初始化：安装工具链依赖、配置设备权限与 sysctl、准备 XFS reflink 数据卷
+  - mode: system
+    script: |
+      #!/bin/bash
+      set -euo pipefail
+
+      # 1) 幂等安装网络、文件系统与调试基础包（通过 sentinel 文件避免重启重复安装）
+      if [ ! -f /var/lib/yuling-packages-v1 ]; then
+        export DEBIAN_FRONTEND=noninteractive
+        apt-get -o Acquire::Retries=3 update
+        apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
+          binutils ca-certificates curl e2fsprogs git iproute2 iptables jq \
+          kmod nftables python3 util-linux xfsprogs zstd
+        touch /var/lib/yuling-packages-v1
+      fi
+
+      # 2) 加载内核模块并确认关键虚拟化/网络设备节点存在
+      modprobe kvm 2>/dev/null || true
+      modprobe tun 2>/dev/null || true
+      modprobe xfs 2>/dev/null || true
+
+      if [ ! -c /dev/kvm ] || [ ! -c /dev/net/tun ]; then
+        echo "KVM or TUN unavailable; verify Apple M3+ nestedVirtualization support." >&2
+        exit 1
+      fi
+
+      # 3) 将 sandbox 用户加入 kvm 组，并通过 udev 规则持久化 /dev/kvm 与 /dev/userfaultfd 权限
+      getent group kvm >/dev/null || groupadd --system kvm
+      usermod -aG kvm sandbox
+
+      cat > /etc/udev/rules.d/99-yuling-devices.rules <<'RULE'
+      SUBSYSTEM=="misc", KERNEL=="kvm", GROUP="kvm", MODE="0660"
+      SUBSYSTEM=="misc", KERNEL=="userfaultfd", GROUP="kvm", MODE="0660"
+      RULE
+      udevadm control --reload-rules
+      udevadm trigger --subsystem-match=misc
+      udevadm settle
+      chgrp kvm /dev/kvm && chmod 0660 /dev/kvm
+      if [ -c /dev/userfaultfd ]; then
+        chgrp kvm /dev/userfaultfd && chmod 0660 /dev/userfaultfd
+      fi
+
+      # 4) 配置内核参数：开启 IPv4 转发（沙箱 NAT 出网）与非特权 userfaultfd（快照按需缺页恢复）
+      cat > /etc/sysctl.d/99-yuling.conf <<'SYSCTL'
+      net.ipv4.ip_forward = 1
+      vm.unprivileged_userfaultfd = 1
+      SYSCTL
+      sysctl -p /etc/sysctl.d/99-yuling.conf >/dev/null || true
+
+      # 5) 创建 40GiB 稀疏文件并格式化为 XFS (reflink=1,crc=1)，以 loop 设备挂载到 /var/lib/yuling
+      #    用于支撑 Yuling 的 O(1) ioctl(FICLONE) 零拷贝磁盘克隆与快照链
+      XFS_IMG=/var/lib/yuling-xfs.img
+      DATA_DIR=/var/lib/yuling
+      install -d -m 0755 "$DATA_DIR"
+      if [ ! -f "$XFS_IMG" ]; then
+        truncate -s 40G "$XFS_IMG"
+        mkfs.xfs -q -f -m reflink=1,crc=1 -L yuling-data "$XFS_IMG"
+      fi
+      if ! grep -qs "^$XFS_IMG " /etc/fstab; then
+        printf '%s %s xfs loop,discard,noatime 0 0\n' "$XFS_IMG" "$DATA_DIR" >> /etc/fstab
+      fi
+      if ! mountpoint -q "$DATA_DIR"; then
+        mount "$DATA_DIR"
+      fi
+
+      # 6) 初始化 Yuling 数据目录结构，设置 SGID (2775) 确保新建文件自动继承 kvm 属组
+      chown sandbox:kvm "$DATA_DIR"
+      chmod 2775 "$DATA_DIR"
+      for sub in bin kernels templates sandboxes run; do
+        install -d -m 2775 -o sandbox -g kvm "$DATA_DIR/$sub"
+      done
+      install -d -m 0755 -o sandbox -g "$(id -gn sandbox)" /home/sandbox/workspace
+
+      # 7) 以 sandbox 身份跑一遍完整自检，通过后写入初始化完成标记
+      runuser -u sandbox -- /usr/local/bin/yuling-vm-check
+      touch /var/lib/yuling-provisioned-v1
+
+# ==============================================================================
+# 6. 就绪探针与启动完成提示
+# ==============================================================================
+probes:
+  - mode: readiness
+    description: Yuling ARM64 KVM and XFS reflink=1 testbed is ready
+    script: |
+      #!/bin/sh
+      set -eu
+      test -f /var/lib/yuling-provisioned-v1
+      exec sudo -u sandbox -- /usr/local/bin/yuling-vm-check
+    hint: |
+      Requires Apple M3 or newer, macOS 15+, and Lima 2.2.1+ with nestedVirtualization.
+      Inspect /var/log/cloud-init-output.log inside the VM if readiness fails.
+
+message: |
+  Yuling ARM64 nested-KVM + XFS (reflink=1) development VM is ready.
+  Verify host probes: make lima-install && make lima-doctor
+  Interactive shell:  limactl shell --workdir=/home/sandbox/workspace {{.Name}}

@@ -1,0 +1,63 @@
+syntax = "proto3";
+
+package yuling.node.v1;
+
+// NodeService defines the southbound RPC contract between the Go control plane
+// (yl-master / ylctl) and a Rust ylet compute node over Unix domain sockets or
+// mTLS HTTP/2.
+service NodeService {
+  // GetNodeInfo returns runtime identity, health summary, and active sandbox capacity.
+  rpc GetNodeInfo(GetNodeInfoRequest) returns (GetNodeInfoResponse);
+
+  // RunDoctor executes deep host kernel, KVM, XFS FICLONE, userfaultfd, and TUN checks.
+  rpc RunDoctor(RunDoctorRequest) returns (RunDoctorResponse);
+}
+
+// GetNodeInfoRequest requests summary metadata from a ylet compute node.
+message GetNodeInfoRequest {}
+
+// GetNodeInfoResponse carries the summary metadata for a ylet compute node.
+message GetNodeInfoResponse {
+  NodeInfo info = 1;
+}
+
+// RunDoctorRequest triggers a host readiness probe on a ylet compute node.
+message RunDoctorRequest {}
+
+// RunDoctorResponse carries the structured host readiness probe report.
+message RunDoctorResponse {
+  DoctorReport report = 1;
+}
+
+// CheckStatus represents the outcome of an individual host capability probe.
+enum CheckStatus {
+  CHECK_STATUS_UNSPECIFIED = 0;
+  CHECK_STATUS_PASS = 1;
+  CHECK_STATUS_WARN = 2;
+  CHECK_STATUS_FAIL = 3;
+}
+
+// CheckItem is a single subsystem probe result reported by ylet.
+message CheckItem {
+  string name = 1;
+  CheckStatus status = 2;
+  string detail = 3;
+}
+
+// DoctorReport aggregates Linux kernel, KVM, XFS FICLONE, userfaultfd, and TUN readiness.
+message DoctorReport {
+  string os = 1;
+  string arch = 2;
+  string data_dir = 3;
+  repeated CheckItem checks = 4;
+}
+
+// NodeInfo summarizes runtime identity and capacity of a ylet compute node.
+message NodeInfo {
+  string node_version = 1;
+  string os = 2;
+  string arch = 3;
+  string data_dir = 4;
+  bool healthy = 5;
+  uint32 active_sandboxes = 6;
+}

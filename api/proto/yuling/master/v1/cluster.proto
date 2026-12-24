@@ -1,0 +1,64 @@
+syntax = "proto3";
+
+package yuling.master.v1;
+
+// ClusterService handles compute node registration, lease heartbeats, and
+// graceful deregistration from ylet nodes to the yl-master control plane.
+service ClusterService {
+  // RegisterNode announces a ylet compute node and its reachable Node API v1 endpoint.
+  rpc RegisterNode(RegisterNodeRequest) returns (RegisterNodeResponse);
+
+  // Heartbeat renews a compute node's lease and reports live health and sandbox load.
+  rpc Heartbeat(HeartbeatRequest) returns (HeartbeatResponse);
+
+  // DeregisterNode gracefully removes a compute node from scheduling during shutdown.
+  rpc DeregisterNode(DeregisterNodeRequest) returns (DeregisterNodeResponse);
+}
+
+// NodeRegistration describes a compute node's identity, endpoint, and capacity.
+message NodeRegistration {
+  string node_id = 1;
+  string advertise_endpoint = 2;
+  string node_version = 3;
+  string os = 4;
+  string arch = 5;
+  string data_dir = 6;
+  map<string, string> labels = 7;
+  uint32 max_sandboxes = 8;
+}
+
+// RegisterNodeRequest announces a ylet node to yl-master.
+message RegisterNodeRequest {
+  NodeRegistration node = 1;
+  bool healthy = 2;
+  uint32 active_sandboxes = 3;
+}
+
+// RegisterNodeResponse returns lease timing parameters assigned by yl-master.
+message RegisterNodeResponse {
+  uint32 heartbeat_interval_seconds = 1;
+  uint32 lease_ttl_seconds = 2;
+}
+
+// HeartbeatRequest renews a node's lease and refreshes runtime status.
+message HeartbeatRequest {
+  string node_id = 1;
+  bool healthy = 2;
+  uint32 active_sandboxes = 3;
+  string advertise_endpoint = 4;
+}
+
+// HeartbeatResponse confirms lease renewal or instructs the node to re-register.
+message HeartbeatResponse {
+  uint32 next_heartbeat_seconds = 1;
+  bool reregister_required = 2;
+}
+
+// DeregisterNodeRequest requests immediate removal of a shutting-down node.
+message DeregisterNodeRequest {
+  string node_id = 1;
+  string reason = 2;
+}
+
+// DeregisterNodeResponse acknowledges node deregistration.
+message DeregisterNodeResponse {}

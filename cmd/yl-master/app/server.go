@@ -3,7 +3,9 @@ package app
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"sync"
 
 	"github.com/loitder/yuling/cmd/yl-master/app/options"
 	"github.com/loitder/yuling/internal/apiserver"
@@ -17,8 +19,9 @@ const (
 	binaryName  = "yl-master"
 	commandDesc = `The yl-master server hosts the Yuling northbound API server (internal/apiserver)
 and cluster orchestration core (internal/master) in a single process.
-It exposes E2B-compatible HTTP endpoints, native MCP (/mcp) routes, and
-orchestrates downstream ylet compute nodes over Node API v1 (gRPC).`
+It accepts active node registrations and lease heartbeats from ylet nodes over
+ClusterService gRPC, manages a dynamic southbound NodeClientPool, and exposes
+E2B-compatible HTTP endpoints and native MCP (/mcp) routes.`
 )
 
 // NewApp creates and returns a configured App for yl-master.
@@ -45,16 +48,26 @@ func run(opts *options.ServerOptions) app.RunFunc {
 		if err != nil {
 			return fmt.Errorf("build server config: %w", err)
 		}
-		defer func() { _ = cfg.PrimaryNode.Close() }()
 
 		masterSvc, err := master.New(master.Config{
-			PrimaryNode: cfg.PrimaryNode,
+			HeartbeatInterval: cfg.HeartbeatInterval,
+			NodeLeaseTTL:      cfg.NodeLeaseTTL,
 		})
 		if err != nil {
 			return fmt.Errorf("create master service: %w", err)
 		}
+		defer func() { _ = masterSvc.Close() }()
 
-		srv, err := apiserver.New(apiserver.Config{
+		clusterGRPC, err := master.NewClusterGRPCServer(master.ClusterGRPCConfig{
+			ListenEndpoint:  cfg.ClusterGRPCListen,
+			ShutdownTimeout: cfg.ShutdownTimeout,
+			Service:         masterSvc,
+		})
+		if err != nil {
+			return fmt.Errorf("create cluster gRPC server: %w", err)
+		}
+
+		apiSrv, err := apiserver.New(apiserver.Config{
 			Addr:              cfg.ListenAddr,
 			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
 			ShutdownTimeout:   cfg.ShutdownTimeout,
@@ -64,6 +77,36 @@ func run(opts *options.ServerOptions) app.RunFunc {
 			return fmt.Errorf("create apiserver: %w", err)
 		}
 
-		return srv.Run(ctx)
+		runCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+
+		errCh := make(chan error, 2)
+		var wg sync.WaitGroup
+		wg.Add(2)
+
+		go func() {
+			defer wg.Done()
+			if err := clusterGRPC.Run(runCtx); err != nil {
+				errCh <- fmt.Errorf("cluster gRPC server: %w", err)
+				cancel()
+			}
+		}()
+
+		go func() {
+			defer wg.Done()
+			if err := apiSrv.Run(runCtx); err != nil {
+				errCh <- fmt.Errorf("northbound apiserver: %w", err)
+				cancel()
+			}
+		}()
+
+		wg.Wait()
+		close(errCh)
+
+		var errs []error
+		for runErr := range errCh {
+			errs = append(errs, runErr)
+		}
+		return errors.Join(errs...)
 	}
 }

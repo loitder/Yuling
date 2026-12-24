@@ -125,17 +125,18 @@ func (o *Options) Run(ctx context.Context) error {
 		}
 	} else {
 		fmt.Fprintf(o.Out, "Control Plane : %s (v%s)\n", health.Status, health.ControlPlaneVersion)
-		fmt.Fprintf(o.Out, "Node Endpoint : %s\n", health.NodeEndpoint)
-		if health.Node != nil {
+		fmt.Fprintf(o.Out, "Cluster Nodes : %d/%d ready\n", health.NodesReady, health.NodesTotal)
+		for _, node := range health.Nodes {
 			fmt.Fprintf(
 				o.Out,
-				"Node Engine   : ylet v%s (%s/%s, healthy=%v, active_sandboxes=%d, data_dir=%s)\n",
-				health.Node.NodeVersion,
-				health.Node.OS,
-				health.Node.Arch,
-				health.Node.Healthy,
-				health.Node.ActiveSandboxes,
-				health.Node.DataDir,
+				"  - %-16s state=%-9s version=v%s (%s/%s) sandboxes=%d endpoint=%s\n",
+				node.NodeID,
+				node.State,
+				node.NodeVersion,
+				node.OS,
+				node.Arch,
+				node.ActiveSandboxes,
+				node.AdvertiseEndpoint,
 			)
 		}
 		if health.Error != "" {

@@ -9,24 +9,28 @@ import (
 	"time"
 
 	"github.com/loitder/yuling/internal/apiserver"
-	"github.com/loitder/yuling/internal/nodeclient"
+	"github.com/loitder/yuling/internal/master"
 	"github.com/loitder/yuling/pkg/app"
 )
 
 // ServerOptions holds all command-line flags for the yl-master daemon.
 type ServerOptions struct {
 	ListenAddr        string
-	NodeEndpoint      string
+	ClusterGRPCListen string
+	HeartbeatInterval time.Duration
+	NodeLeaseTTL      time.Duration
 	ReadHeaderTimeout time.Duration
 	ShutdownTimeout   time.Duration
 }
 
-// RuntimeConfig holds validated dependencies required to assemble yl-master.
+// RuntimeConfig holds validated settings required to assemble yl-master.
 type RuntimeConfig struct {
 	ListenAddr        string
+	ClusterGRPCListen string
+	HeartbeatInterval time.Duration
+	NodeLeaseTTL      time.Duration
 	ReadHeaderTimeout time.Duration
 	ShutdownTimeout   time.Duration
-	PrimaryNode       *nodeclient.Client
 }
 
 // Ensure ServerOptions implements app.NamedFlagSetOptions and app.OptionsCompleter.
@@ -39,7 +43,9 @@ var (
 func NewServerOptions() *ServerOptions {
 	return &ServerOptions{
 		ListenAddr:        apiserver.DefaultAddr,
-		NodeEndpoint:      nodeclient.DefaultEndpoint,
+		ClusterGRPCListen: master.DefaultClusterGRPCAddr,
+		HeartbeatInterval: master.DefaultHeartbeatInterval,
+		NodeLeaseTTL:      master.DefaultNodeLeaseTTL,
 		ReadHeaderTimeout: apiserver.DefaultReadHeaderTimeout,
 		ShutdownTimeout:   apiserver.DefaultShutdownTimeout,
 	}
@@ -54,8 +60,10 @@ func (o *ServerOptions) Flags() app.NamedFlagSets {
 	httpFS.DurationVar(&o.ReadHeaderTimeout, "http-read-header-timeout", o.ReadHeaderTimeout, "HTTP read header timeout")
 	httpFS.DurationVar(&o.ShutdownTimeout, "http-shutdown-timeout", o.ShutdownTimeout, "Graceful shutdown timeout")
 
-	nodeFS := fss.FlagSet("Node")
-	nodeFS.StringVar(&o.NodeEndpoint, "node-endpoint", o.NodeEndpoint, "Downstream ylet gRPC endpoint (unix:///... or grpc://host:port)")
+	clusterFS := fss.FlagSet("Cluster")
+	clusterFS.StringVar(&o.ClusterGRPCListen, "grpc-listen", o.ClusterGRPCListen, "Internal ClusterService gRPC listen endpoint for ylet registration/heartbeats (host:port or unix:///...)")
+	clusterFS.DurationVar(&o.HeartbeatInterval, "heartbeat-interval", o.HeartbeatInterval, "Heartbeat interval advertised to joining ylet nodes")
+	clusterFS.DurationVar(&o.NodeLeaseTTL, "node-lease-ttl", o.NodeLeaseTTL, "Lease expiration window before a silent ylet node is marked down")
 
 	return fss
 }
@@ -63,7 +71,7 @@ func (o *ServerOptions) Flags() app.NamedFlagSets {
 // Complete normalizes parsed option values before validation.
 func (o *ServerOptions) Complete() error {
 	o.ListenAddr = strings.TrimSpace(o.ListenAddr)
-	o.NodeEndpoint = strings.TrimSpace(o.NodeEndpoint)
+	o.ClusterGRPCListen = strings.TrimSpace(o.ClusterGRPCListen)
 	return nil
 }
 
@@ -74,8 +82,17 @@ func (o *ServerOptions) Validate() error {
 	if _, _, err := net.SplitHostPort(o.ListenAddr); err != nil {
 		errs = append(errs, fmt.Errorf("invalid --listen address %q: %w", o.ListenAddr, err))
 	}
-	if o.NodeEndpoint == "" {
-		errs = append(errs, errors.New("--node-endpoint must not be empty"))
+	if o.ClusterGRPCListen == "" {
+		errs = append(errs, errors.New("--grpc-listen must not be empty"))
+	}
+	if o.HeartbeatInterval <= 0 {
+		errs = append(errs, errors.New("--heartbeat-interval must be positive"))
+	}
+	if o.NodeLeaseTTL <= 0 {
+		errs = append(errs, errors.New("--node-lease-ttl must be positive"))
+	}
+	if o.HeartbeatInterval > 0 && o.NodeLeaseTTL > 0 && o.NodeLeaseTTL <= o.HeartbeatInterval {
+		errs = append(errs, fmt.Errorf("--node-lease-ttl (%s) must exceed --heartbeat-interval (%s)", o.NodeLeaseTTL, o.HeartbeatInterval))
 	}
 	if o.ReadHeaderTimeout <= 0 {
 		errs = append(errs, errors.New("--http-read-header-timeout must be positive"))
@@ -89,15 +106,12 @@ func (o *ServerOptions) Validate() error {
 
 // Config builds a RuntimeConfig from the validated ServerOptions.
 func (o *ServerOptions) Config() (*RuntimeConfig, error) {
-	node, err := nodeclient.New(o.NodeEndpoint)
-	if err != nil {
-		return nil, fmt.Errorf("invalid --node-endpoint: %w", err)
-	}
-
 	return &RuntimeConfig{
 		ListenAddr:        o.ListenAddr,
+		ClusterGRPCListen: o.ClusterGRPCListen,
+		HeartbeatInterval: o.HeartbeatInterval,
+		NodeLeaseTTL:      o.NodeLeaseTTL,
 		ReadHeaderTimeout: o.ReadHeaderTimeout,
 		ShutdownTimeout:   o.ShutdownTimeout,
-		PrimaryNode:       node,
 	}, nil
 }

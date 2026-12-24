@@ -14,6 +14,7 @@ plugins:
     opt:
       - paths=source_relative
     types:
+      - yuling.master.v1.ClusterService
       - yuling.node.v1.NodeService
   - local: protoc-gen-go-ttrpc
     out: gen/go

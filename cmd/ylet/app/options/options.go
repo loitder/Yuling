@@ -4,6 +4,7 @@ package options
 import (
 	"errors"
 	"fmt"
+	"os"
 	"strings"
 	"time"
 
@@ -15,13 +16,24 @@ import (
 
 // ServerOptions holds all command-line flags for the Go ylet daemon.
 type ServerOptions struct {
-	ListenEndpoint   string
-	DataDir          string
-	ContainerdSocket string
-	ShimBinary       string
-	ShimExtSocket    string
-	SkipPreflight    bool
-	ShutdownTimeout  time.Duration
+	ListenEndpoint    string
+	AdvertiseEndpoint string
+	NodeID            string
+	MasterEndpoint    string
+	DataDir           string
+	ContainerdSocket  string
+	ShimBinary        string
+	ShimExtSocket     string
+	SkipPreflight     bool
+	ShutdownTimeout   time.Duration
+}
+
+// RuntimeConfig holds validated settings to run ylet and optional master registration.
+type RuntimeConfig struct {
+	Server            ylet.Config
+	MasterEndpoint    string
+	NodeID            string
+	AdvertiseEndpoint string
 }
 
 // Ensure ServerOptions implements app.NamedFlagSetOptions and app.OptionsCompleter.
@@ -32,8 +44,10 @@ var (
 
 // NewServerOptions returns a ServerOptions instance populated with defaults.
 func NewServerOptions() *ServerOptions {
+	host, _ := os.Hostname()
 	return &ServerOptions{
 		ListenEndpoint:   nodeclient.DefaultEndpoint,
+		NodeID:           strings.TrimSpace(host),
 		DataDir:          ylet.DefaultDataDir,
 		ContainerdSocket: ylet.DefaultContainerdSocket,
 		ShimBinary:       ylet.DefaultShimBinary,
@@ -46,10 +60,15 @@ func (o *ServerOptions) Flags() app.NamedFlagSets {
 	fss := app.NewNamedFlagSets()
 
 	nodeFS := fss.FlagSet("Node")
+	nodeFS.StringVar(&o.NodeID, "node-id", o.NodeID, "Unique compute node identifier registered with yl-master (defaults to hostname)")
 	nodeFS.StringVar(&o.ListenEndpoint, "listen", o.ListenEndpoint, "Node API v1 gRPC listen endpoint (unix:///... or grpc://host:port)")
+	nodeFS.StringVar(&o.AdvertiseEndpoint, "advertise-endpoint", o.AdvertiseEndpoint, "Node API v1 endpoint advertised to yl-master (defaults to --listen)")
 	nodeFS.StringVar(&o.DataDir, "data-dir", o.DataDir, "Root XFS (reflink=1) data directory for templates and sandboxes")
 	nodeFS.BoolVar(&o.SkipPreflight, "skip-preflight", o.SkipPreflight, "Start Node API v1 even if preflight checks report failures")
 	nodeFS.DurationVar(&o.ShutdownTimeout, "shutdown-timeout", o.ShutdownTimeout, "Graceful gRPC shutdown timeout")
+
+	clusterFS := fss.FlagSet("Cluster")
+	clusterFS.StringVar(&o.MasterEndpoint, "master-endpoint", o.MasterEndpoint, "Optional yl-master ClusterService gRPC endpoint (host:port or unix:///...) for active node registration & heartbeats")
 
 	runtimeFS := fss.FlagSet("Runtime")
 	runtimeFS.StringVar(&o.ContainerdSocket, "containerd-socket", o.ContainerdSocket, "containerd Unix domain socket path")
@@ -61,7 +80,13 @@ func (o *ServerOptions) Flags() app.NamedFlagSets {
 
 // Complete normalizes parsed option values before validation.
 func (o *ServerOptions) Complete() error {
+	o.NodeID = strings.TrimSpace(o.NodeID)
 	o.ListenEndpoint = strings.TrimSpace(o.ListenEndpoint)
+	o.AdvertiseEndpoint = strings.TrimSpace(o.AdvertiseEndpoint)
+	if o.AdvertiseEndpoint == "" {
+		o.AdvertiseEndpoint = o.ListenEndpoint
+	}
+	o.MasterEndpoint = strings.TrimSpace(o.MasterEndpoint)
 	o.DataDir = strings.TrimSpace(o.DataDir)
 	o.ContainerdSocket = strings.TrimSpace(o.ContainerdSocket)
 	o.ShimBinary = strings.TrimSpace(o.ShimBinary)
@@ -92,8 +117,8 @@ func (o *ServerOptions) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Config builds a ylet.Config from the validated ServerOptions.
-func (o *ServerOptions) Config() (*ylet.Config, error) {
+// Config builds a RuntimeConfig from the validated ServerOptions.
+func (o *ServerOptions) Config() (*RuntimeConfig, error) {
 	var hostProber ylet.HostProber
 	var shimProber ylet.ShimProber
 
@@ -114,12 +139,17 @@ func (o *ServerOptions) Config() (*ylet.Config, error) {
 		shimProber = ep
 	}
 
-	return &ylet.Config{
-		ListenEndpoint:   o.ListenEndpoint,
-		DataDir:          o.DataDir,
-		ShutdownTimeout:  o.ShutdownTimeout,
-		HostProber:       hostProber,
-		ContainerdProber: ylet.NewContainerdClientProber(o.ContainerdSocket),
-		ShimProber:       shimProber,
+	return &RuntimeConfig{
+		Server: ylet.Config{
+			ListenEndpoint:   o.ListenEndpoint,
+			DataDir:          o.DataDir,
+			ShutdownTimeout:  o.ShutdownTimeout,
+			HostProber:       hostProber,
+			ContainerdProber: ylet.NewContainerdClientProber(o.ContainerdSocket),
+			ShimProber:       shimProber,
+		},
+		MasterEndpoint:    o.MasterEndpoint,
+		NodeID:            o.NodeID,
+		AdvertiseEndpoint: o.AdvertiseEndpoint,
 	}, nil
 }

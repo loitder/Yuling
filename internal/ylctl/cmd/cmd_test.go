@@ -112,13 +112,19 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(apiserver.HealthStatus{
 				ControlPlaneVersion: "0.1.0",
 				Status:              "ok",
-				NodeEndpoint:        "unix:///tmp/ylet.sock",
-				Node: &apiserver.NodeStatus{
-					NodeVersion: "0.1.0",
-					OS:          "linux",
-					Arch:        "aarch64",
-					DataDir:     "/var/lib/yuling",
-					Healthy:     true,
+				NodesTotal:          1,
+				NodesReady:          1,
+				Nodes: []apiserver.NodeStatus{
+					{
+						NodeID:            "node-1",
+						AdvertiseEndpoint: "unix:///tmp/ylet.sock",
+						NodeVersion:       "0.1.0",
+						OS:                "linux",
+						Arch:              "aarch64",
+						DataDir:           "/var/lib/yuling",
+						State:             "ready",
+						Healthy:           true,
+					},
 				},
 			})
 		}))
@@ -135,7 +141,7 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 			t.Fatalf("decode status JSON: %v", err)
 		}
-		if got.Status != "ok" || got.Node == nil || !got.Node.Healthy {
+		if got.Status != "ok" || got.NodesReady != 1 || len(got.Nodes) != 1 || !got.Nodes[0].Healthy {
 			t.Fatalf("unexpected status payload: %+v", got)
 		}
 	})
@@ -147,8 +153,10 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 			_ = json.NewEncoder(w).Encode(apiserver.HealthStatus{
 				ControlPlaneVersion: "0.1.0",
 				Status:              "degraded",
-				NodeEndpoint:        "unix:///tmp/ylet.sock",
-				Error:               "socket missing",
+				NodesTotal:          0,
+				NodesReady:          0,
+				Nodes:               []apiserver.NodeStatus{},
+				Error:               "no compute nodes registered",
 			})
 		}))
 		defer srv.Close()

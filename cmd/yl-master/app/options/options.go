@@ -1,5 +1,5 @@
 // Package options defines categorized CLI option groups for yl-master and
-// translates validated flags into a cmd/yl-master/app/config.Config.
+// translates validated flags into an internal/ylmaster.Config.
 package options
 
 import (
@@ -9,9 +9,9 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/loitder/yuling/cmd/yl-master/app/config"
 	"github.com/loitder/yuling/internal/apiserver"
 	"github.com/loitder/yuling/internal/master"
+	"github.com/loitder/yuling/internal/ylmaster"
 	"github.com/loitder/yuling/pkg/app"
 	pkgoptions "github.com/loitder/yuling/pkg/options"
 )
@@ -108,9 +108,9 @@ func (o *ServerOptions) Validate() error {
 	)
 }
 
-// Config converts validated CLI options into a runtime app/config.Config.
-func (o *ServerOptions) Config() (*config.Config, error) {
-	return &config.Config{
+// Config converts validated CLI options into a runtime ylmaster.Config.
+func (o *ServerOptions) Config() (*ylmaster.Config, error) {
+	return &ylmaster.Config{
 		APIServer: apiserver.Config{
 			Addr:              o.HTTP.Addr,
 			ReadHeaderTimeout: o.HTTP.ReadHeaderTimeout,

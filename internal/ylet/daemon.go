@@ -1,6 +1,4 @@
-// Package config defines the runtime configuration and server assembly lifecycle
-// (Config -> CompletedConfig -> Server) for the Go ylet compute node daemon.
-package config
+package ylet
 
 import (
 	"context"
@@ -10,69 +8,70 @@ import (
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 	"github.com/loitder/yuling/internal/nodeclient"
-	"github.com/loitder/yuling/internal/ylet"
 )
 
-// Config holds the runtime configuration required to assemble the ylet daemon.
-type Config struct {
-	Server            ylet.Config
+// DaemonConfig holds the full runtime configuration for the ylet compute node
+// daemon, combining the Node API v1 gRPC server, preflight policy, and optional
+// active ClusterService registration with yl-master.
+type DaemonConfig struct {
+	Server            Config
 	SkipPreflight     bool
 	MasterEndpoint    string
 	NodeID            string
 	AdvertiseEndpoint string
 }
 
-type completedConfig struct {
-	*Config
+type completedDaemonConfig struct {
+	*DaemonConfig
 }
 
-// CompletedConfig guarantees Config.Complete has been called before constructing a Server.
-type CompletedConfig struct {
-	*completedConfig
+// CompletedDaemonConfig guarantees DaemonConfig.Complete was called before constructing a Daemon.
+type CompletedDaemonConfig struct {
+	*completedDaemonConfig
 }
 
-// Complete fills any unset runtime defaults and returns a CompletedConfig.
-func (c *Config) Complete() CompletedConfig {
+// Complete fills any unset daemon defaults and returns a CompletedDaemonConfig.
+func (c *DaemonConfig) Complete() CompletedDaemonConfig {
 	cfg := *c
 	if cfg.Server.ListenEndpoint == "" {
 		cfg.Server.ListenEndpoint = nodeclient.DefaultEndpoint
 	}
 	if cfg.Server.DataDir == "" {
-		cfg.Server.DataDir = ylet.DefaultDataDir
+		cfg.Server.DataDir = DefaultDataDir
 	}
 	if cfg.Server.ShutdownTimeout <= 0 {
-		cfg.Server.ShutdownTimeout = ylet.DefaultShutdownTimeout
+		cfg.Server.ShutdownTimeout = DefaultShutdownTimeout
 	}
 	if cfg.AdvertiseEndpoint == "" {
 		cfg.AdvertiseEndpoint = cfg.Server.ListenEndpoint
 	}
-	return CompletedConfig{&completedConfig{Config: &cfg}}
+	return CompletedDaemonConfig{&completedDaemonConfig{DaemonConfig: &cfg}}
 }
 
-// Server coordinates the ylet Node API v1 gRPC server and optional ClusterService registrar.
-type Server struct {
-	cfg     *Config
-	nodeSrv *ylet.Server
-	reg     *ylet.Registrar
+// Daemon coordinates the ylet Node API v1 gRPC server and optional ClusterService registrar.
+type Daemon struct {
+	cfg     *DaemonConfig
+	nodeSrv *Server
+	reg     *Registrar
 }
 
-// NewServer wires ylet subsystems from a CompletedConfig.
-func (c CompletedConfig) NewServer() (*Server, error) {
-	nodeSrv, err := ylet.New(c.Server)
+// New wires ylet runtime components from a CompletedDaemonConfig.
+func (c CompletedDaemonConfig) New() (*Daemon, error) {
+	nodeSrv, err := New(c.Server)
 	if err != nil {
 		return nil, fmt.Errorf("create ylet server: %w", err)
 	}
 
-	var reg *ylet.Registrar
+	var reg *Registrar
 	if c.MasterEndpoint != "" {
-		reg, err = ylet.NewRegistrar(ylet.RegistrarConfig{
+		reg, err = NewRegistrar(RegistrarConfig{
 			MasterEndpoint:    c.MasterEndpoint,
 			NodeID:            c.NodeID,
 			AdvertiseEndpoint: c.AdvertiseEndpoint,
 			DataDir:           c.Server.DataDir,
-			Snapshot: func(snapCtx context.Context) ylet.NodeSnapshot {
+			Snapshot: func(snapCtx context.Context) NodeSnapshot {
 				rep := nodeSrv.RunDoctorReport(snapCtx)
-				return ylet.NodeSnapshot{
+				return NodeSnapshot{
 					OS:              rep.GetOs(),
 					Arch:            rep.GetArch(),
 					Healthy:         nodeclient.IsDoctorHealthy(rep),
@@ -85,8 +84,8 @@ func (c CompletedConfig) NewServer() (*Server, error) {
 		}
 	}
 
-	return &Server{
-		cfg:     c.Config,
+	return &Daemon{
+		cfg:     c.DaemonConfig,
 		nodeSrv: nodeSrv,
 		reg:     reg,
 	}, nil
@@ -94,19 +93,19 @@ func (c CompletedConfig) NewServer() (*Server, error) {
 
 // Run executes host/runtime preflight probes, starts optional master registration,
 // and serves Node API v1 gRPC until ctx is canceled.
-func (s *Server) Run(ctx context.Context) error {
-	if s.reg != nil {
-		defer func() { _ = s.reg.Close() }()
+func (d *Daemon) Run(ctx context.Context) error {
+	if d.reg != nil {
+		defer func() { _ = d.reg.Close() }()
 	}
 
-	report := s.nodeSrv.RunDoctorReport(ctx)
+	report := d.nodeSrv.RunDoctorReport(ctx)
 	for _, item := range report.GetChecks() {
-		log.Printf("preflight [%s] %-16s %s", badge(item.GetStatus()), item.GetName(), item.GetDetail())
+		log.Printf("preflight [%s] %-16s %s", checkStatusBadge(item.GetStatus()), item.GetName(), item.GetDetail())
 	}
-	if !s.cfg.SkipPreflight && !nodeclient.IsDoctorHealthy(report) {
+	if !d.cfg.SkipPreflight && !nodeclient.IsDoctorHealthy(report) {
 		return fmt.Errorf(
 			"host/runtime preflight checks failed against %s; fix readiness issues or pass --skip-preflight",
-			s.cfg.Server.DataDir,
+			d.cfg.Server.DataDir,
 		)
 	}
 
@@ -114,21 +113,21 @@ func (s *Server) Run(ctx context.Context) error {
 	defer cancel()
 
 	var regWG sync.WaitGroup
-	if s.reg != nil {
+	if d.reg != nil {
 		regWG.Add(1)
 		go func() {
 			defer regWG.Done()
-			s.reg.Run(runCtx)
+			d.reg.Run(runCtx)
 		}()
 	}
 
-	serveErr := s.nodeSrv.Run(runCtx)
+	serveErr := d.nodeSrv.Run(runCtx)
 	cancel()
 	regWG.Wait()
 	return serveErr
 }
 
-func badge(status nodev1.CheckStatus) string {
+func checkStatusBadge(status nodev1.CheckStatus) string {
 	switch status {
 	case nodev1.CheckStatus_CHECK_STATUS_PASS:
 		return "PASS"

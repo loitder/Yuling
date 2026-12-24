@@ -1,5 +1,5 @@
 // Package options defines categorized CLI option groups for ylet and translates
-// validated flags into a cmd/ylet/app/config.Config.
+// validated flags into an internal/ylet.DaemonConfig.
 package options
 
 import (
@@ -10,7 +10,6 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/loitder/yuling/cmd/ylet/app/config"
 	"github.com/loitder/yuling/internal/nodeclient"
 	"github.com/loitder/yuling/internal/shimclient"
 	"github.com/loitder/yuling/internal/ylet"
@@ -193,8 +192,8 @@ func (o *ServerOptions) Validate() error {
 	)
 }
 
-// Config converts validated CLI options into a runtime app/config.Config.
-func (o *ServerOptions) Config() (*config.Config, error) {
+// Config converts validated CLI options into a runtime ylet.DaemonConfig.
+func (o *ServerOptions) Config() (*ylet.DaemonConfig, error) {
 	var hostProber ylet.HostProber
 	var shimProber ylet.ShimProber
 
@@ -215,7 +214,7 @@ func (o *ServerOptions) Config() (*config.Config, error) {
 		shimProber = ep
 	}
 
-	return &config.Config{
+	return &ylet.DaemonConfig{
 		Server: ylet.Config{
 			ListenEndpoint:   o.GRPC.Endpoint,
 			DataDir:          o.Node.DataDir,

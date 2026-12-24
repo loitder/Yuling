@@ -4,9 +4,9 @@
 
 ---
 
-## 1. 常驻守护进程 / 服务端模式（`pkg/app` + `pkg/options` + `cmd/<service>/app/{options,config}`）
+## 1. 常驻守护进程 / 服务端模式（`pkg/app` + `pkg/options` + 极薄 `cmd/<svc>/app` + `internal/<svc>`）
 
-适用于长期运行的服务端进程（如 `apiserver`、`master`、`gateway`、`ylet`、`controller`、`worker`），特点是单一主入口但参数横跨多个子系统。遵循 `onexstack/onex` 与 Kubernetes `genericoptions` + `CompletedConfig` 范式，将配置彻底划分为四层。
+适用于长期运行的服务端进程（如 `apiserver`、`master`、`gateway`、`ylet`、`controller`、`worker`），特点是单一主入口但参数横跨多个子系统。遵循 `onexstack/onex`（如 `onex-gateway`、`onex-usercenter`）与 Kubernetes `genericoptions` + `CompletedConfig` 范式，将配置与装配划分为清晰四层，并确保 **`cmd/` 永远极薄、`Config`/`Server` 收归 `internal/<svc>/`**。
 
 ### 目录结构
 
@@ -20,14 +20,15 @@ pkg/
     ├── grpc_options.go  # GRPCOptions{Endpoint, ShutdownTimeout} + WithFlagPrefix + AddFlags/Complete/Validate
     └── ...              # 按需扩展：redis_options.go、mysql_options.go、tls_options.go、metrics_options.go
 
-cmd/<service>/
-├── main.go            # 极简入口：app.NewApp().Run()
+cmd/<service>/         # 极薄二进制入口：只做 CLI 绑定与三步启动胶水，不放 Config/Server 实现
+├── main.go            # app.NewApp().Run()
 └── app/
-    ├── server.go          # 极薄胶水：NewApp() + run(): opts.Config() -> cfg.Complete().NewServer() -> srv.Run(ctx)
-    ├── options/
-    │   └── options.go     # ServerOptions：组合通用 pkg/options + 本服务专属子 Options，只产出 *config.Config
-    └── config/
-        └── config.go      # 运行时 Config -> Complete() CompletedConfig -> NewServer() -> Server.Run(ctx)
+    ├── server.go          # NewApp() + run(): opts.Config() -> cfg.Complete().New() -> srv.Run(ctx)
+    └── options/
+        └── options.go     # ServerOptions：组合 pkg/options + 专属子 Options，直接产出 *internal/<svc>.Config
+
+internal/<service>/    # 服务端运行时装配与核心业务逻辑（零 cobra/pflag 依赖，可直接单测与复用）
+└── server.go          # Config -> Complete() CompletedConfig -> New() -> Server.Run(ctx)
 ```
 
 ### 核心接口（`pkg/app/options.go`）
@@ -78,7 +79,7 @@ var (
 
 - 将本服务专属参数按子域拆成小结构体（如 `LeaseOptions`、`NodeOptions`、`RuntimeOptions`），与 `pkg/options` 组合进 `ServerOptions`。
 - `Flags()` 将各子 Options 挂载到对应的 `NamedFlagSet`；`Complete()` 与 `Validate()` 只需 `errors.Join(...)` 逐个委托给子 Options。
-- `Config() (*config.Config, error)` 将原始 CLI 输入翻译为 `cmd/<service>/app/config.Config`（**严禁**在 `options` 包内再定义一个与 `ServerOptions` 字段 1:1 重复的 `RuntimeConfig`）。
+- `Config() (*<svc>.Config, error)` 将原始 CLI 输入翻译为 `internal/<svc>.Config`（**严禁**在 `options` 包内再定义一个与 `ServerOptions` 字段 1:1 重复的 `RuntimeConfig`）。
 
 ```go
 type ServerOptions struct {
@@ -104,8 +105,8 @@ func (o *ServerOptions) Validate() error {
 	)
 }
 
-func (o *ServerOptions) Config() (*config.Config, error) {
-	return &config.Config{
+func (o *ServerOptions) Config() (*ylmaster.Config, error) {
+	return &ylmaster.Config{
 		APIServer: apiserver.Config{
 			Addr:              o.HTTP.Addr,
 			ReadHeaderTimeout: o.HTTP.ReadHeaderTimeout,
@@ -123,13 +124,15 @@ func (o *ServerOptions) Config() (*config.Config, error) {
 }
 ```
 
-#### 第 3 层：`cmd/<service>/app/config/config.go` 运行时装配与 `CompletedConfig` 类型防线
+#### 第 3 层：`internal/<service>/server.go` 运行时装配与 `CompletedConfig` 类型防线
 
-- `Config` 直接组合各 `internal/*` 子模块的真实 `Config`（而非零散原始字符串）。
-- 通过私有内嵌 `*completedConfig` 封装 `CompletedConfig`，在编译期强制所有调用方必须先走 `cfg.Complete()` 补齐默认值，才能调用 `NewServer()`。
+- 将 `Config`、`CompletedConfig` 与 `Server` 放在 `internal/<service>/`（而非 `cmd/` 下），确保服务端编排逻辑零 `cobra`/`pflag` 依赖，且可被包外测试或复用。
+- `Config` 直接组合各内部子模块的真实 `Config`（而非零散原始字符串）。
+- 通过私有内嵌 `*completedConfig` 封装 `CompletedConfig`，在编译期强制所有调用方必须先走 `cfg.Complete()` 补齐默认值，才能调用 `New()`。
 - `Server.Run(ctx)` 负责协调多子服务（如 HTTP + gRPC + 后台心跳协程）的并发启动、联合取消与资源释放。
 
 ```go
+// internal/ylmaster/server.go
 type Config struct {
 	APIServer   apiserver.Config
 	Master      master.Config
@@ -151,7 +154,7 @@ func (c *Config) Complete() CompletedConfig {
 	return CompletedConfig{&completedConfig{Config: &cfg}}
 }
 
-func (c CompletedConfig) NewServer() (*Server, error) {
+func (c CompletedConfig) New() (*Server, error) {
 	// 依序装配 internal/* 子服务，失败时释放已创建资源...
 }
 ```
@@ -165,7 +168,7 @@ func run(opts *options.ServerOptions) app.RunFunc {
 		if err != nil {
 			return fmt.Errorf("build server config: %w", err)
 		}
-		srv, err := cfg.Complete().NewServer()
+		srv, err := cfg.Complete().New()
 		if err != nil {
 			return fmt.Errorf("create server: %w", err)
 		}
@@ -181,12 +184,12 @@ func run(opts *options.ServerOptions) app.RunFunc {
 3. 若实现了 `OptionsCompleter`，执行 `Complete()`（去空白、填充推导默认值、规范化路径）。
 4. 若实现了 `OptionsValidator`，执行 `Validate()`（用 `errors.Join` 聚合全部校验错误）。
 5. 执行 `RunFunc(ctx)`，其中 `ctx` 由 `signal.NotifyContext(..., os.Interrupt, syscall.SIGTERM)` 驱动。
-6. 在 `RunFunc` 内按序完成：`opts.Config()` → `cfg.Complete().NewServer()` → `srv.Run(ctx)`。
+6. 在 `RunFunc` 内按序完成：`opts.Config()` → `cfg.Complete().New()` → `srv.Run(ctx)`。
 
 ### 为什么坚持这套四层拆分？
 
 - **零重复复用**：`pkg/options` 让全仓库所有守护进程共享同一套 HTTP/gRPC/DB/Redis 选项定义、Flag 命名和校验逻辑。
-- **边界纯净**：`app/options` 专注 CLI 输入与校验，`app/config` 专注运行时依赖装配，`internal/*` 彻底零 `cobra`/`pflag` 依赖，可脱离命令行独立单测。
+- **`cmd/` 保持极薄**：`cmd/<svc>/` 只留 `main.go`、`app/server.go` 和 `app/options/options.go`，所有复杂服务端装配与运行期编排收归 `internal/<svc>/`，彻底零 `cobra`/`pflag` 依赖，可直接单测。
 - **编译期安全**：`CompletedConfig` 私有内嵌技巧杜绝“漏调 `Complete()` 直接构造未初始化服务”的线上隐患。
 
 ---

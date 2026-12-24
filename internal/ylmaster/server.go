@@ -1,6 +1,7 @@
-// Package config defines the runtime configuration and server assembly lifecycle
-// (Config -> CompletedConfig -> Server) for yl-master, decoupled from CLI flags.
-package config
+// Package ylmaster assembles and runs the yl-master control plane daemon by
+// coordinating internal/master (ClusterService gRPC + NodeRegistry + ClientPool)
+// and internal/apiserver (northbound HTTP/E2B/MCP gateway).
+package ylmaster
 
 import (
 	"context"
@@ -64,8 +65,8 @@ type Server struct {
 	apiServer   *apiserver.Server
 }
 
-// NewServer wires all yl-master subsystems from a CompletedConfig.
-func (c CompletedConfig) NewServer() (*Server, error) {
+// New wires all yl-master subsystems from a CompletedConfig.
+func (c CompletedConfig) New() (*Server, error) {
 	masterSvc, err := master.New(c.Master)
 	if err != nil {
 		return nil, fmt.Errorf("create master service: %w", err)

@@ -1,15 +1,16 @@
 ---
-name: go-best-practices
+name: onex-k8s-design
 description: >-
-  编写地道、健壮且易于维护的 Go 代码。每当编写、评审、重构、调试或设计 Go 代码时使用本技能，
-  包括新服务、命令行工具（CLI）、包结构划分、接口设计、Options/Config 装配、错误处理、
-  并发控制、HTTP 服务端/客户端、go.mod 或单元测试。只要涉及 Go、golang、.go 文件、go.mod、
-  Cobra CLI、goroutine、channel 或 Go 项目目录结构即可触发，即使未显式要求“最佳实践”。
+  基于 onexstack/onex 与 Kubernetes 生产级架构实践编写地道、健壮且易于维护的 Go 代码。
+  每当编写、评审、重构、调试或设计 Go 代码时使用本技能，包括新服务、命令行工具（CLI）、
+  包结构划分、接口设计、pkg/options 通用子选项、app/options 组合与 app/config (Config -> CompletedConfig -> Server)
+  装配、错误处理、并发控制、HTTP/gRPC 服务端/客户端、go.mod 或单元测试。只要涉及 Go、golang、
+  .go 文件、go.mod、Cobra CLI、goroutine、channel 或 Go 项目目录结构即可触发，即使未显式要求“最佳实践”。
   综合自 Effective Go、Google Go Style Guide、Uber Go Style Guide、Go Code Review Comments
   以及 onex/kubectl 生产级 CLI 与服务端架构实践。
 ---
 
-# Go 编码与工程设计最佳实践
+# Go 编码与 `onex` / Kubernetes 工程设计实践
 
 提炼自 Effective Go、Google Go Style Guide、Uber Go Style Guide 与 `onex`/`kubectl` 生产级工程实践。更详细的架构模板与并发/错误专题见 `references/` 目录。
 
@@ -37,15 +38,16 @@ go mod tidy                # 依赖有变动时执行
 
 ```text
 <repo>/
-├── api/<domain>v1/            # 跨层/对外契约模型（JSON/Protobuf/DTO）
-├── pkg/                       # 低耦合、可复用的公共基础库（app、version 等）
-│   ├── app/                   # 基于 Cobra 的守护进程应用骨架
+├── api/                       # 跨层/对外契约定义（Protobuf/OpenAPI）与自动生成代码
+├── pkg/                       # 低耦合、可复用的公共基础库
+│   ├── app/                   # 基于 Cobra 的守护进程应用骨架（NamedFlagSets、信号停机）
+│   ├── options/               # 跨服务复用的通用子系统 Options（HTTPOptions、GRPCOptions、RedisOptions 等）
 │   └── version/               # 支持 -ldflags 注入的构建版本信息
 ├── internal/                  # 仅本仓库可见的私有业务实现（编译器强制隔离）
-│   ├── <service>/             # 核心域逻辑、HTTP/gRPC 服务、调度器等
+│   ├── <service>/             # 核心域逻辑、HTTP/gRPC 服务、调度器、注册表等（零 cobra/pflag 依赖）
 │   └── <cli>/cmd/             # 模块化 Cobra CLI 子命令树
-└── cmd/                       # 极薄的二进制入口（严禁堆砌业务逻辑）
-    ├── <daemon>/              # main.go -> app/{server.go, options/options.go}
+└── cmd/                       # 极薄的二进制入口与装配层（严禁堆砌业务逻辑）
+    ├── <daemon>/              # main.go -> app/{server.go, options/options.go, config/config.go}
     └── <cli>/                 # main.go -> internal/<cli>/cmd
 ```
 
@@ -59,13 +61,15 @@ go mod tidy                # 依赖有变动时执行
 
 | 二进制类型 | 推荐布局 | Options 放置策略 |
 | :--- | :--- | :--- |
-| **常驻守护进程 / 服务端**（`cmd/<svc>/`） | `main.go` → `app/server.go` + `app/options/options.go`，复用 `pkg/app` | 拆独立 `app/options` 包，通过 `NamedFlagSets` 按子系统分组（如 `HTTP`、`Node`、`DB`、`Global`）。 |
+| **常驻守护进程 / 服务端**（`cmd/<svc>/`） | `main.go` → `app/{server.go, options/options.go, config/config.go}`，复用 `pkg/app` + `pkg/options` | `app/options` 按子系统组合通用 `pkg/options` 与本服务专属子 Options（禁止平铺所有字段、禁止在 `options` 包内定义 `Config`）；`app/config` 持有真实子服务 `Config` 并提供 `Config → Complete() CompletedConfig → NewServer()`。 |
 | **多子命令客户端 CLI**（`cmd/<cli>/`） | 薄 `main.go` → `internal/<cli>/cmd/{cmd.go, <subcmd>/<subcmd>.go, util/}` | **叶子命令单文件闭环：** 同一个文件内聚 `Options`、`NewOptions`、`NewCmdX`、`Complete`、`Validate`、`Run`。 |
 | **多动作资源命令** | `internal/<cli>/cmd/<resource>/<resource>.go` + `<resource>_<action>.go` | 父文件只注册子命令和公共展示辅助函数；每个动作文件独立维护各自的 `Options` 与生命周期。 |
 
-### CLI 与 Options 核心原则
+### CLI 与 Options / Config 分层核心原则
 
-- **严格区分 `Options` 与运行时 `Config`。** `Options` 承载命令行/配置文件原始输入，依次走完 `Complete() error` → `Validate() error` → `Config() (*Config, error)`；业务服务只依赖已校验的 `Config`，严禁侵入 `cobra`/`pflag` 依赖。
+- **通用子选项放 `pkg/options/`，服务专属选项按子系统组合，绝不平铺。** HTTP、gRPC、Redis、TLS、Metrics 等可跨二进制复用的配置各自独立成 struct（带 `AddFlags(*pflag.FlagSet)`、`Complete()`、`Validate()`，支持 `WithFlagPrefix` 适配单进程多端点）；各服务的 `ServerOptions` 只做子选项组合与委托校验。
+- **严格拆分 `app/options` 与 `app/config`，`Config` 绝不定义在 `options` 包里。** `options` 只负责 CLI/配置文件的解析、归一化（`Complete`）、校验（`Validate`）以及翻译为 `app/config.Config`（禁止在 `options` 包里复制一份字段 1:1 相同的 `RuntimeConfig`）；`app/config` 聚合各 `internal/*` 子模块的真实配置，通过私有内嵌 `*completedConfig` 的 `Config → Complete() CompletedConfig → NewServer()` 链在编译期强制走完补全流程；业务服务 `internal/*` 严禁侵入 `cobra`/`pflag` 依赖。
+- **保持 `app/server.go` 极简。** `run(opts)` 只做 3 步串联：`opts.Config()` → `cfg.Complete().NewServer()` → `srv.Run(ctx)`。
 - **使用 `RunE` 而非在子命令内部直接 `os.Exit`。** 通过类型化的 `ExitError` 向上传递特定退出码（如探针不健康返回 `2`），统一在 `main.go` 转换为进程退出码，确保每个子命令可直接单元测试。
 - **注入 `IOStreams`（`In` / `Out` / `ErrOut`）。** CLI 命令不要直接读写全局 `os.Stdout`/`os.Stderr`，测试时注入内存 `bytes.Buffer` 即可无副作用断言输出。
 - **3 个以上子命令共享客户端/配置时再引入 `Factory`。** 将公共参数（`--server`、`--timeout`、`--config`）上提到根命令 `PersistentFlags`，通过 `cmdutil.Factory` 在 `Complete(f)` 中按需构造客户端，避免过早抽象。

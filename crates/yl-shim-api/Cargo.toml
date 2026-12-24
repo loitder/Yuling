@@ -1,0 +1,18 @@
+[package]
+name = "yl-shim-api"
+description = "Generated Protobuf and ttrpc bindings for Yuling intra-node ShimExtService (yuling.shim.v1)"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+async-trait.workspace = true
+protobuf.workspace = true
+ttrpc.workspace = true
+
+[build-dependencies]
+ttrpc-codegen.workspace = true
+
+[lints]
+workspace = true

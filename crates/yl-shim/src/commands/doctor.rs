@@ -1,15 +1,15 @@
-//! Implementation of the `ylet doctor` subcommand.
+//! Implementation of `containerd-shim-yuling-v2 doctor`.
 
 use crate::commands::StorageArgs;
 use anyhow::Result;
 use clap::Args;
 use std::process::ExitCode;
-use ylet::probe::{DoctorReport, run_host_checks};
+use yl_shim::probe::{DoctorReport, run_host_checks};
 
 /// Exit code returned when one or more required host readiness checks fail.
 const EXIT_UNHEALTHY: u8 = 2;
 
-/// Arguments for `ylet doctor`.
+/// Arguments for `containerd-shim-yuling-v2 doctor`.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
 pub struct DoctorCommand {
     #[command(flatten)]
@@ -38,7 +38,7 @@ pub fn doctor_execute(cmd: DoctorCommand) -> Result<ExitCode> {
 
 fn print_human_report(report: &DoctorReport) {
     println!(
-        "Yuling Node Doctor (os={}, arch={}, data_dir={})",
+        "Yuling Shim Host Doctor (os={}, arch={}, data_dir={})",
         report.os,
         report.arch,
         report.data_dir.display()

@@ -13,3 +13,11 @@ plugins:
     out: gen/go
     opt:
       - paths=source_relative
+    types:
+      - yuling.node.v1.NodeService
+  - local: protoc-gen-go-ttrpc
+    out: gen/go
+    opt:
+      - paths=source_relative
+    types:
+      - yuling.shim.v1.ShimExtService

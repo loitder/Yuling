@@ -1,0 +1,67 @@
+syntax = "proto3";
+
+package yuling.shim.v1;
+
+// ShimExtService defines the intra-node ttrpc extension contract between the
+// Go ylet node agent and the Rust yl-shim (containerd-shim-yuling-v2) runtime
+// over Unix domain sockets.
+service ShimExtService {
+  // GetShimInfo returns yl-shim identity, runtime metadata, and active sandbox count.
+  rpc GetShimInfo(GetShimInfoRequest) returns (GetShimInfoResponse);
+
+  // RunHostProbe executes deep Linux kernel, KVM, XFS FICLONE, userfaultfd, and TUN checks.
+  rpc RunHostProbe(RunHostProbeRequest) returns (RunHostProbeResponse);
+}
+
+// GetShimInfoRequest requests runtime identity from yl-shim.
+message GetShimInfoRequest {}
+
+// GetShimInfoResponse carries runtime identity and status from yl-shim.
+message GetShimInfoResponse {
+  ShimInfo info = 1;
+}
+
+// RunHostProbeRequest triggers host kernel and storage capability probes in yl-shim.
+message RunHostProbeRequest {
+  // Optional override for the Yuling data directory to probe. When empty, yl-shim uses its configured data_dir.
+  string data_dir = 1;
+}
+
+// RunHostProbeResponse carries the structured host readiness probe report.
+message RunHostProbeResponse {
+  HostProbeReport report = 1;
+}
+
+// ProbeStatus represents the outcome of an individual host capability check.
+enum ProbeStatus {
+  PROBE_STATUS_UNSPECIFIED = 0;
+  PROBE_STATUS_PASS = 1;
+  PROBE_STATUS_WARN = 2;
+  PROBE_STATUS_FAIL = 3;
+}
+
+// ProbeCheck is a single subsystem capability probe result reported by yl-shim.
+message ProbeCheck {
+  string name = 1;
+  ProbeStatus status = 2;
+  string detail = 3;
+}
+
+// HostProbeReport aggregates Linux kernel, KVM, XFS FICLONE, userfaultfd, and TUN readiness.
+message HostProbeReport {
+  string os = 1;
+  string arch = 2;
+  string data_dir = 3;
+  repeated ProbeCheck checks = 4;
+}
+
+// ShimInfo summarizes the yl-shim runtime process and host readiness.
+message ShimInfo {
+  string shim_version = 1;
+  string runtime_id = 2;
+  string os = 3;
+  string arch = 4;
+  string data_dir = 5;
+  bool healthy = 6;
+  uint32 active_sandboxes = 7;
+}

@@ -3,8 +3,8 @@ syntax = "proto3";
 package yuling.node.v1;
 
 // NodeService defines the southbound RPC contract between the Go control plane
-// (yl-master / ylctl) and a Rust ylet compute node over Unix domain sockets or
-// mTLS HTTP/2.
+// (yl-master / ylctl) and a Go ylet compute node agent over Unix domain sockets
+// or mTLS HTTP/2.
 service NodeService {
   // GetNodeInfo returns runtime identity, health summary, and active sandbox capacity.
   rpc GetNodeInfo(GetNodeInfoRequest) returns (GetNodeInfoResponse);

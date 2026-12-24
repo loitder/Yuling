@@ -1,4 +1,4 @@
-//! Implementation of the `ylet serve` subcommand.
+//! Implementation of `containerd-shim-yuling-v2 serve-ext`.
 
 use crate::commands::StorageArgs;
 use anyhow::{Result, bail};
@@ -6,27 +6,31 @@ use clap::Args;
 use std::path::PathBuf;
 use std::process::ExitCode;
 use tracing::{info, warn};
-use ylet::config::{DEFAULT_NODE_SOCKET, DataLayout};
-use ylet::node_api::serve_unix;
-use ylet::probe::{CheckStatus, run_host_checks};
+use yl_shim::config::{DEFAULT_SHIM_EXT_SOCKET, DataLayout};
+use yl_shim::ext_api::serve_unix;
+use yl_shim::probe::{CheckStatus, run_host_checks};
 
-/// Arguments for `ylet serve`.
+/// Arguments for `containerd-shim-yuling-v2 serve-ext`.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]
-pub struct ServeCommand {
+pub struct ServeExtCommand {
     #[command(flatten)]
     pub storage: StorageArgs,
 
-    /// Unix domain socket path for `Node API v1`.
-    #[arg(long, env = "YULING_NODE_SOCKET", default_value = DEFAULT_NODE_SOCKET)]
+    /// Unix domain socket path for `ShimExtService` (`ttrpc`).
+    #[arg(
+        long,
+        env = "YULING_SHIM_EXT_SOCKET",
+        default_value = DEFAULT_SHIM_EXT_SOCKET
+    )]
     pub listen_unix: PathBuf,
 
-    /// Allow starting the API socket even if host preflight checks report failures.
+    /// Allow starting the `ttrpc` socket even if host preflight checks report failures.
     #[arg(long)]
     pub skip_preflight: bool,
 }
 
-/// Runs host preflight checks and starts the southbound `Node API v1` Unix socket server.
-pub fn serve_execute(cmd: ServeCommand) -> Result<ExitCode> {
+/// Runs host preflight checks and starts the intra-node `ShimExtService` `ttrpc` server.
+pub fn serve_ext_execute(cmd: ServeExtCommand) -> Result<ExitCode> {
     let layout = DataLayout::new(&cmd.storage.data_dir);
     let report = run_host_checks(layout.root());
     for item in &report.checks {

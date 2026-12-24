@@ -4,18 +4,21 @@ package app
 import (
 	"context"
 	"fmt"
-	"io"
 
 	"github.com/loitder/yuling/cmd/yl-master/app/options"
-	"github.com/loitder/yuling/internal/controlplane"
+	"github.com/loitder/yuling/internal/apiserver"
+	"github.com/loitder/yuling/internal/master"
 	"github.com/loitder/yuling/pkg/app"
 )
 
+var _ apiserver.MasterService = (*master.Service)(nil)
+
 const (
 	binaryName  = "yl-master"
-	commandDesc = `The yl-master server is the northbound Go control plane and gateway of Yuling.
+	commandDesc = `The yl-master server hosts the Yuling northbound API server (internal/apiserver)
+and cluster orchestration core (internal/master) in a single process.
 It exposes E2B-compatible HTTP endpoints, native MCP (/mcp) routes, and
-orchestrates downstream Rust ylet compute nodes over Node API v1 (gRPC).`
+orchestrates downstream ylet compute nodes over Node API v1 (gRPC).`
 )
 
 // NewApp creates and returns a configured App for yl-master.
@@ -42,13 +45,23 @@ func run(opts *options.ServerOptions) app.RunFunc {
 		if err != nil {
 			return fmt.Errorf("build server config: %w", err)
 		}
-		if closer, ok := cfg.PrimaryNode.(io.Closer); ok {
-			defer func() { _ = closer.Close() }()
+		defer func() { _ = cfg.PrimaryNode.Close() }()
+
+		masterSvc, err := master.New(master.Config{
+			PrimaryNode: cfg.PrimaryNode,
+		})
+		if err != nil {
+			return fmt.Errorf("create master service: %w", err)
 		}
 
-		srv, err := controlplane.New(*cfg)
+		srv, err := apiserver.New(apiserver.Config{
+			Addr:              cfg.ListenAddr,
+			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
+			ShutdownTimeout:   cfg.ShutdownTimeout,
+			Master:            masterSvc,
+		})
 		if err != nil {
-			return fmt.Errorf("create controlplane server: %w", err)
+			return fmt.Errorf("create apiserver: %w", err)
 		}
 
 		return srv.Run(ctx)

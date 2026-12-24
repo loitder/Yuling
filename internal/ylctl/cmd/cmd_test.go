@@ -14,7 +14,7 @@ import (
 	"google.golang.org/grpc"
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
-	"github.com/loitder/yuling/internal/controlplane"
+	"github.com/loitder/yuling/internal/apiserver"
 	"github.com/loitder/yuling/internal/ylctl/cmd"
 	cmdutil "github.com/loitder/yuling/internal/ylctl/cmd/util"
 	"github.com/loitder/yuling/pkg/version"
@@ -109,11 +109,11 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 				t.Fatalf("unexpected path: %s", r.URL.Path)
 			}
 			w.Header().Set("Content-Type", "application/json")
-			_ = json.NewEncoder(w).Encode(controlplane.HealthStatus{
+			_ = json.NewEncoder(w).Encode(apiserver.HealthStatus{
 				ControlPlaneVersion: "0.1.0",
 				Status:              "ok",
 				NodeEndpoint:        "unix:///tmp/ylet.sock",
-				Node: &controlplane.NodeStatus{
+				Node: &apiserver.NodeStatus{
 					NodeVersion: "0.1.0",
 					OS:          "linux",
 					Arch:        "aarch64",
@@ -131,7 +131,7 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 		if err := root.Execute(); err != nil {
 			t.Fatalf("unexpected status error: %v", err)
 		}
-		var got controlplane.HealthStatus
+		var got apiserver.HealthStatus
 		if err := json.Unmarshal(out.Bytes(), &got); err != nil {
 			t.Fatalf("decode status JSON: %v", err)
 		}
@@ -144,7 +144,7 @@ func TestYlctlStatusHealthyAndDegraded(t *testing.T) {
 		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 			w.Header().Set("Content-Type", "application/json")
 			w.WriteHeader(http.StatusServiceUnavailable)
-			_ = json.NewEncoder(w).Encode(controlplane.HealthStatus{
+			_ = json.NewEncoder(w).Encode(apiserver.HealthStatus{
 				ControlPlaneVersion: "0.1.0",
 				Status:              "degraded",
 				NodeEndpoint:        "unix:///tmp/ylet.sock",

@@ -8,7 +8,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/loitder/yuling/internal/controlplane"
+	"github.com/loitder/yuling/internal/apiserver"
 	"github.com/loitder/yuling/internal/nodeclient"
 	"github.com/loitder/yuling/pkg/app"
 )
@@ -21,6 +21,14 @@ type ServerOptions struct {
 	ShutdownTimeout   time.Duration
 }
 
+// RuntimeConfig holds validated dependencies required to assemble yl-master.
+type RuntimeConfig struct {
+	ListenAddr        string
+	ReadHeaderTimeout time.Duration
+	ShutdownTimeout   time.Duration
+	PrimaryNode       *nodeclient.Client
+}
+
 // Ensure ServerOptions implements app.NamedFlagSetOptions and app.OptionsCompleter.
 var (
 	_ app.NamedFlagSetOptions = (*ServerOptions)(nil)
@@ -30,10 +38,10 @@ var (
 // NewServerOptions returns a ServerOptions instance populated with defaults.
 func NewServerOptions() *ServerOptions {
 	return &ServerOptions{
-		ListenAddr:        controlplane.DefaultAddr,
+		ListenAddr:        apiserver.DefaultAddr,
 		NodeEndpoint:      nodeclient.DefaultEndpoint,
-		ReadHeaderTimeout: controlplane.DefaultReadHeaderTimeout,
-		ShutdownTimeout:   controlplane.DefaultShutdownTimeout,
+		ReadHeaderTimeout: apiserver.DefaultReadHeaderTimeout,
+		ShutdownTimeout:   apiserver.DefaultShutdownTimeout,
 	}
 }
 
@@ -47,7 +55,7 @@ func (o *ServerOptions) Flags() app.NamedFlagSets {
 	httpFS.DurationVar(&o.ShutdownTimeout, "http-shutdown-timeout", o.ShutdownTimeout, "Graceful shutdown timeout")
 
 	nodeFS := fss.FlagSet("Node")
-	nodeFS.StringVar(&o.NodeEndpoint, "node-endpoint", o.NodeEndpoint, "Downstream Rust ylet gRPC endpoint (unix:///... or grpc://host:port)")
+	nodeFS.StringVar(&o.NodeEndpoint, "node-endpoint", o.NodeEndpoint, "Downstream ylet gRPC endpoint (unix:///... or grpc://host:port)")
 
 	return fss
 }
@@ -79,15 +87,15 @@ func (o *ServerOptions) Validate() error {
 	return errors.Join(errs...)
 }
 
-// Config builds a controlplane.Config from the validated ServerOptions.
-func (o *ServerOptions) Config() (*controlplane.Config, error) {
+// Config builds a RuntimeConfig from the validated ServerOptions.
+func (o *ServerOptions) Config() (*RuntimeConfig, error) {
 	node, err := nodeclient.New(o.NodeEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("invalid --node-endpoint: %w", err)
 	}
 
-	return &controlplane.Config{
-		Addr:              o.ListenAddr,
+	return &RuntimeConfig{
+		ListenAddr:        o.ListenAddr,
 		ReadHeaderTimeout: o.ReadHeaderTimeout,
 		ShutdownTimeout:   o.ShutdownTimeout,
 		PrimaryNode:       node,

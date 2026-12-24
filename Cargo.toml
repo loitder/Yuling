@@ -1,10 +1,10 @@
 [workspace]
 resolver = "2"
 members = [
-    "crates/yl-node-api",
+    "crates/yl-shim-api",
     "crates/yl-proto",
     "crates/yl-agent",
-    "crates/ylet",
+    "crates/yl-shim",
 ]
 
 [workspace.package]
@@ -15,22 +15,22 @@ license = "Apache-2.0 OR MIT"
 
 [workspace.dependencies]
 anyhow = "1"
+async-trait = "0.1"
 clap = { version = "4", features = ["derive", "env"] }
+containerd-shim = { version = "0.13", features = ["async", "tracing"] }
+containerd-shim-protos = { version = "0.12", features = ["async"] }
 libc = "0.2"
-prost = "0.14"
-protox = "0.10"
+protobuf = "3.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
-tokio-stream = { version = "0.1", features = ["net"] }
-tonic = "0.14"
-tonic-prost = "0.14"
-tonic-prost-build = "0.14"
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
-yl-node-api = { path = "crates/yl-node-api" }
+ttrpc = { version = "0.10", default-features = false, features = ["async", "rustprotobuf"] }
+ttrpc-codegen = "0.7"
 yl-proto = { path = "crates/yl-proto" }
+yl-shim-api = { path = "crates/yl-shim-api" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "forbid"

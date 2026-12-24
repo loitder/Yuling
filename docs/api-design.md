@@ -1,13 +1,13 @@
 # Yuling 跨语言 API 契约治理与协议分层设计（ADR-002）
 
-> **状态**：已采纳并落地（M0 基线）  
+> **状态**：已采纳并落地（M0.5 边界对齐基线）  
 > **关联文档**：[Yuling 总体架构设计与工程路线图](architecture.md) · [Agent Sandbox 深度技术调研报告](agent-sandbox-research.md)  
-> **核心结论**：Yuling 采用 **「北向 OpenAPI + 集群级标准 gRPC + 节点内每沙箱 `ttrpc` + 客体同构 `vsock` 帧」** 的分层协议体系。所有内部 RPC 以 `api/proto/` 为**单一事实来源（SSOT）**，Go 侧通过 `buf` 自动生成、Rust 侧通过纯 Rust `protox` 编译期生成，彻底消除双写漂移与本机 `protoc` 环境依赖。
+> **核心结论**：Yuling 采用 **「北向 OpenAPI + 集群级标准 gRPC + 节点内每沙箱 `ttrpc` + 客体同构 `vsock` 帧」** 的分层协议体系。所有内部 RPC 以 `api/proto/` 为**单一事实来源（SSOT）**，Go 侧通过 `buf`（`protoc-gen-go-grpc` + `protoc-gen-go-ttrpc`）自动生成、Rust 侧通过纯 Rust `ttrpc-codegen` 编译期生成，彻底消除双写漂移与本机 `protoc` 环境依赖。
 >
 > > [!NOTE]
-> > **协议边界演进说明（M0 → M0.5）**：当前 M0 基线由 `api/proto/yuling/node/v1/node.proto`（标准 gRPC）验证了 Go ↔ Rust 零 `protoc` 闭环；随着 [architecture.md](architecture.md) 确立 **「Go `ylet` → `containerd` → Rust `yl-shim`」** 终态边界，M0.5 将把协议按运行特征精准拆分：
-> > - **集群节点层**（Go `yl-master` ↔ Go `ylet`）与**外部插件层**（`SchedulerPlugin`/`VolumePlugin`）：继续走 **标准 gRPC**；
-> > - **节点内运行时层**（Go `ylet` ↔ Rust `yl-shim`，真正的 Go/Rust 跨语言边界）：统一收敛至 **`ttrpc` over UDS**（与 `containerd-shim-v2` 共用同一套轻量 RPC 栈，让每沙箱 `yl-shim` 摆脱 `tonic`/`hyper`/`h2` 开销，RSS 压至 `<3 MiB`）。
+> > **M0.5 已落地协议边界**：
+> > - **集群节点层**（Go `yl-master` ↔ Go `ylet`：`api/proto/yuling/node/v1/node.proto`）与**外部插件层**（`SchedulerPlugin`/`VolumePlugin`）：使用 **标准 gRPC**；
+> > - **节点内运行时层**（Go `ylet` ↔ Rust `yl-shim`：`api/proto/yuling/shim/v1/shim_ext.proto`，真正的 Go/Rust 跨语言边界）：统一收敛至 **`ttrpc` over UDS**（与 `containerd-shim-v2` 共用同一套轻量 RPC 栈，让每沙箱 `containerd-shim-yuling-v2` 彻底移除 `tonic`/`hyper`/`h2` 依赖）。
 
 ---
 

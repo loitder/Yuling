@@ -125,7 +125,14 @@ provision:
           if ip_fwd != "1":
               raise RuntimeError(f"Expected net.ipv4.ip_forward=1, got {ip_fwd!r}")
 
-          print("PASS: ARM64 KVM VM/vCPU, XFS FICLONE (/var/lib/yuling), TUN, and IPv4 forwarding verified")
+          # 6) 校验 containerd Unix Socket 存在且当前用户可读可连
+          ctrd_sock = "/run/containerd/containerd.sock"
+          if not stat.S_ISSOCK(os.stat(ctrd_sock).st_mode):
+              raise RuntimeError(f"{ctrd_sock} is not a Unix domain socket")
+          if not os.access(ctrd_sock, os.R_OK | os.W_OK):
+              raise RuntimeError(f"{ctrd_sock} is not rw-accessible to current user")
+
+          print("PASS: ARM64 KVM VM/vCPU, XFS FICLONE (/var/lib/yuling), TUN, IPv4 forwarding, and containerd verified")
 
       if __name__ == "__main__":
           try:
@@ -140,14 +147,14 @@ provision:
       #!/bin/bash
       set -euo pipefail
 
-      # 1) 幂等安装网络、文件系统与调试基础包（通过 sentinel 文件避免重启重复安装）
-      if [ ! -f /var/lib/yuling-packages-v1 ]; then
+      # 1) 幂等安装网络、文件系统、containerd 与调试基础包（通过 sentinel 文件避免重启重复安装）
+      if [ ! -f /var/lib/yuling-packages-v2 ]; then
         export DEBIAN_FRONTEND=noninteractive
         apt-get -o Acquire::Retries=3 update
         apt-get -o Acquire::Retries=3 install -y --no-install-recommends \
-          binutils ca-certificates curl e2fsprogs git iproute2 iptables jq \
+          binutils ca-certificates containerd curl e2fsprogs git iproute2 iptables jq \
           kmod nftables python3 util-linux xfsprogs zstd
-        touch /var/lib/yuling-packages-v1
+        touch /var/lib/yuling-packages-v2
       fi
 
       # 2) 加载内核模块并确认关键虚拟化/网络设备节点存在
@@ -199,7 +206,24 @@ provision:
         mount "$DATA_DIR"
       fi
 
-      # 6) 初始化 Yuling 数据目录结构，设置 SGID (2775) 确保新建文件自动继承 kvm 属组
+      # 6) 配置并启动系统 containerd，将 gRPC socket 属组设为 kvm，便于非 root sandbox 用户运行 Go ylet
+      KVM_GID=$(getent group kvm | cut -d: -f3)
+      install -d -m 0755 /etc/containerd
+      cat > /etc/containerd/config.toml <<CTRD
+      version = 2
+      [grpc]
+        address = "/run/containerd/containerd.sock"
+        uid = 0
+        gid = ${KVM_GID}
+      CTRD
+      systemctl enable --now containerd
+      systemctl restart containerd
+      for _ in $(seq 1 50); do
+        [ -S /run/containerd/containerd.sock ] && break
+        sleep 0.1
+      done
+
+      # 7) 初始化 Yuling 数据目录结构，设置 SGID (2775) 确保新建文件自动继承 kvm 属组
       chown sandbox:kvm "$DATA_DIR"
       chmod 2775 "$DATA_DIR"
       for sub in bin kernels templates sandboxes run; do
@@ -207,9 +231,9 @@ provision:
       done
       install -d -m 0755 -o sandbox -g "$(id -gn sandbox)" /home/sandbox/workspace
 
-      # 7) 以 sandbox 身份跑一遍完整自检，通过后写入初始化完成标记
+      # 8) 以 sandbox 身份跑一遍完整自检，通过后写入初始化完成标记
       runuser -u sandbox -- /usr/local/bin/yuling-vm-check
-      touch /var/lib/yuling-provisioned-v1
+      touch /var/lib/yuling-provisioned-v2
 
 # ==============================================================================
 # 6. 就绪探针与启动完成提示
@@ -220,7 +244,7 @@ probes:
     script: |
       #!/bin/sh
       set -eu
-      test -f /var/lib/yuling-provisioned-v1
+      test -f /var/lib/yuling-provisioned-v2
       exec sudo -u sandbox -- /usr/local/bin/yuling-vm-check
     hint: |
       Requires Apple M3 or newer, macOS 15+, and Lima 2.2.1+ with nestedVirtualization.

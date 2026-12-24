@@ -1,11 +1,11 @@
-//! CLI subcommand definitions and execution entrypoints for `ylet`.
+//! Operator subcommand definitions for `containerd-shim-yuling-v2`.
 
 pub mod doctor;
-pub mod serve;
+pub mod serve_ext;
 
 use clap::Args;
 use std::path::PathBuf;
-use ylet::config::DEFAULT_DATA_DIR;
+use yl_shim::config::DEFAULT_DATA_DIR;
 
 /// Shared storage flags flattened into subcommands operating on the node data root.
 #[derive(Args, Debug, Clone, PartialEq, Eq)]

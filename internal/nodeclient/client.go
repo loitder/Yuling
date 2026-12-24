@@ -1,4 +1,4 @@
-// Package nodeclient implements a transport-agnostic gRPC client for Rust ylet
+// Package nodeclient implements a transport-agnostic gRPC client for ylet
 // compute nodes, supporting both local Unix domain sockets (single-host) and
 // TCP/HTTP2 endpoints (multi-node clusters).
 package nodeclient

@@ -8,13 +8,15 @@ DIST_DIR         ?= dist
 TOOLS_BIN        := $(CURDIR)/.tools/bin
 export CARGO_TARGET_DIR
 
-BUF_VERSION                := v1.68.4
-PROTOC_GEN_GO_VERSION      := v1.36.12
-PROTOC_GEN_GO_GRPC_VERSION := v1.6.2
+BUF_VERSION                 := v1.68.4
+PROTOC_GEN_GO_VERSION       := v1.36.12
+PROTOC_GEN_GO_GRPC_VERSION  := v1.6.2
+PROTOC_GEN_GO_TTRPC_VERSION := v1.2.10
 
-BUF                := $(TOOLS_BIN)/buf
-PROTOC_GEN_GO      := $(TOOLS_BIN)/protoc-gen-go
-PROTOC_GEN_GO_GRPC := $(TOOLS_BIN)/protoc-gen-go-grpc
+BUF                 := $(TOOLS_BIN)/buf
+PROTOC_GEN_GO       := $(TOOLS_BIN)/protoc-gen-go
+PROTOC_GEN_GO_GRPC  := $(TOOLS_BIN)/protoc-gen-go-grpc
+PROTOC_GEN_GO_TTRPC := $(TOOLS_BIN)/protoc-gen-go-ttrpc
 
 LIMA_INSTANCE ?= yuling-dev
 LIMA_CONFIG   ?= hack/lima/yuling-dev.yaml
@@ -35,9 +37,9 @@ help:
 	@echo "  make build-x86_64  Cross-compile Go + Rust static binaries for Linux amd64 (dist/linux-amd64)"
 	@echo "  make build-all     Cross-compile both Linux ARM64 and amd64 release bundles"
 	@echo "  make lima-up       Create/start the yuling-dev Lima VM (nested KVM + XFS reflink)"
-	@echo "  make lima-install  Build and install all 4 binaries into $(LIMA_INSTANCE)"
-	@echo "  make lima-doctor   Run Rust ylet doctor inside $(LIMA_INSTANCE)"
-	@echo "  make lima-smoke    Run full Go <-> Rust live integration smoke test inside $(LIMA_INSTANCE)"
+	@echo "  make lima-install  Build and install all 5 binaries into $(LIMA_INSTANCE)"
+	@echo "  make lima-doctor   Run Rust containerd-shim-yuling-v2 doctor inside $(LIMA_INSTANCE)"
+	@echo "  make lima-smoke    Run full Go -> containerd / Rust yl-shim integration smoke test inside $(LIMA_INSTANCE)"
 	@echo "  make lima-down     Stop $(LIMA_INSTANCE)"
 
 $(BUF):
@@ -52,7 +54,11 @@ $(PROTOC_GEN_GO_GRPC):
 	@mkdir -p $(TOOLS_BIN)
 	GOBIN=$(TOOLS_BIN) go install google.golang.org/grpc/cmd/protoc-gen-go-grpc@$(PROTOC_GEN_GO_GRPC_VERSION)
 
-tools-proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC)
+$(PROTOC_GEN_GO_TTRPC):
+	@mkdir -p $(TOOLS_BIN)
+	GOBIN=$(TOOLS_BIN) go install github.com/containerd/ttrpc/cmd/protoc-gen-go-ttrpc@$(PROTOC_GEN_GO_TTRPC_VERSION)
+
+tools-proto: $(BUF) $(PROTOC_GEN_GO) $(PROTOC_GEN_GO_GRPC) $(PROTOC_GEN_GO_TTRPC)
 
 proto: tools-proto
 	cd api && PATH="$(TOOLS_BIN):$$PATH" $(BUF) lint
@@ -90,18 +96,20 @@ build-aarch64:
 	@command -v uv >/dev/null || { echo "Missing uv: install from https://docs.astral.sh/uv/" >&2; exit 1; }
 	$(ZIGBUILD) --release --target $(TARGET_AARCH64) --workspace --bins
 	mkdir -p $(DIST_DIR)/linux-arm64
-	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/ylet $(DIST_DIR)/linux-arm64/ylet
+	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/containerd-shim-yuling-v2 $(DIST_DIR)/linux-arm64/containerd-shim-yuling-v2
 	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/yl-agent $(DIST_DIR)/linux-arm64/yl-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/yl-master ./cmd/yl-master
+	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/ylet ./cmd/ylet
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/ylctl ./cmd/ylctl
 
 build-x86_64:
 	@command -v uv >/dev/null || { echo "Missing uv: install from https://docs.astral.sh/uv/" >&2; exit 1; }
 	$(ZIGBUILD) --release --target $(TARGET_X86_64) --workspace --bins
 	mkdir -p $(DIST_DIR)/linux-amd64
-	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/ylet $(DIST_DIR)/linux-amd64/ylet
+	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/containerd-shim-yuling-v2 $(DIST_DIR)/linux-amd64/containerd-shim-yuling-v2
 	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/yl-agent $(DIST_DIR)/linux-amd64/yl-agent
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/yl-master ./cmd/yl-master
+	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/ylet ./cmd/ylet
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/ylctl ./cmd/ylctl
 
 build-all: build-aarch64 build-x86_64
@@ -118,7 +126,7 @@ lima-install: build-aarch64
 	bash hack/lima/install.sh "$(LIMA_INSTANCE)" "$(DIST_DIR)/linux-arm64" "$(LIMA_BIN_DIR)"
 
 lima-doctor:
-	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox "$(LIMA_BIN_DIR)/ylet" doctor --data-dir "$(DATA_DIR)"
+	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox "$(LIMA_BIN_DIR)/containerd-shim-yuling-v2" doctor --data-dir "$(DATA_DIR)"
 
 lima-smoke: lima-install
 	limactl copy hack/lima/smoke-m0.sh "$(LIMA_INSTANCE):/tmp/yuling-smoke-m0.sh"

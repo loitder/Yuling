@@ -145,21 +145,21 @@ flowchart TB
 | :--- | :--- | :--- | :--- |
 | `api/proto/yuling/master/v1/` | Protobuf | **M3/多集群预留** | `internal/apiserver` ↔ `internal/master` 契约（前期进程内 Go 接口，拆出 `cmd/yl-api` 时直切 gRPC） |
 | `api/proto/yuling/node/v1/` | Protobuf | **M0 已落地** | 集群控制面 `yl-master` ↔ 节点代理 `ylet` 的 `Node API v1` 唯一真源（标准 gRPC，`buf` 生成 `api/gen/go/`） |
-| `api/proto/yuling/shim/v1/` | Protobuf | **M0.5 新增** | Go `ylet` ↔ Rust `yl-shim` 的 `ShimExtService` 唯一真源（**`ttrpc` over UDS**，Go 用 `buf`，Rust 用 `protox` 编译） |
+| `api/proto/yuling/shim/v1/` | Protobuf | **M0.5 已落地** | Go `ylet` ↔ Rust `yl-shim` 的 `ShimExtService` 唯一真源（**`ttrpc` over UDS**，Go 用 `buf` + `protoc-gen-go-ttrpc`，Rust 用 `ttrpc-codegen` 纯 Rust 编译） |
 | `api/proto/yuling/plugin/v1/` | Protobuf | **M4 新增** | 外置 `SchedulerPlugin` 与 `VolumePlugin` 标准 gRPC 插件契约 |
 | `api/openapi/` | OpenAPI | **M3 新增** | 北向对外 E2B 兼容 REST 契约真源（驱动外部 SDK 与文档） |
 | `api/gen/go/` | Go (自动生成) | **M0 已落地** | `make proto` 自动生成的 Go Protobuf/gRPC 代码，严禁手改 |
 | `pkg/app/` & `pkg/version/` | Go | **M0 已落地** | 通用 Cobra 守护进程应用骨架（`NamedFlagSets`、优雅停机）与构建版本元信息 |
 | `cmd/yl-master/` | Go | **M0 已落地** | 控制面主入口（默认进程内装配 `internal/apiserver` + `internal/master`；多集群阶段可另起薄入口 `cmd/yl-api`） |
-| `internal/apiserver/`（原 `internal/controlplane` 拆分） | Go | **M0.5 边界对齐** | 对标 `CubeAPI`：纯北向协议适配（E2B REST / MCP / Auth Callback / 参数校验），仅依赖 `MasterService` 接口 |
-| `internal/master/`（原 `internal/controlplane` 拆分） | Go | **M0.5 边界对齐** | 对标 `CubeMaster`：纯集群编排内核（节点注册心跳、调度插件、WarmPool、Redis Store、调用 `ylet`） |
+| `internal/apiserver/` | Go | **M0.5 已落地** | 对标 `CubeAPI`：纯北向协议适配（E2B REST / MCP / Auth Callback / 参数校验），仅依赖 `MasterService` 接口 |
+| `internal/master/` | Go | **M0.5 已落地** | 对标 `CubeMaster`：纯集群编排内核（节点注册心跳、调度插件、WarmPool、Redis Store、调用 `ylet`） |
 | `cmd/yl-proxy/` & `internal/proxy/` | Go | **M3 新增** | 独立 L7 数据面反代（`<port>-<id>.domain`、E2B `envd` 桥接、Wake-on-Access） |
 | `cmd/yl-egress/` & `internal/egress/` | Go | **M4 新增** | 独立零信任出向安全网关（透明 DNS、域名白名单、TLS MITM 凭证代注） |
-| `cmd/ylet/` & `internal/ylet/` | Go | **M0.5 迁入 Go** | 节点编排代理（对标 `Cubelet`）：对接 `containerd` Go SDK、CNI/卷插件、节点心跳与 `shim-ext` 客户端 |
+| `cmd/ylet/` & `internal/ylet/` | Go | **M0.5 已落地** | 节点编排代理（对标 `Cubelet`）：对接 `containerd` Go SDK、CNI/卷插件与 `shimclient` `ttrpc` 客户端 |
 | `cmd/ylctl/` & `internal/ylctl/cmd/` | Go | **M0 已落地** | 开发者与运维 CLI 子命令树 |
-| `internal/nodeclient/` | Go | **M0 已落地** | 面向 `ylet` 的 gRPC 传输客户端（透明支持 UDS 与 TCP/mTLS） |
-| `crates/yl-shim-api/`（原 `yl-node-api`） | Rust | **M0 已落地 / M0.5 重定向** | 基于 `protox` + `tonic-prost-build` 纯 Rust 编译 `api/proto/` 的契约 crate（零系统 `protoc` 依赖） |
-| `crates/yl-shim/`（由原 `crates/ylet` 演进） | Rust | **M0.5 重构** | `containerd-shim-yuling-v2` 进程（对标 `CubeShim`）：实现标准 `shim-v2` + `ShimExtService` + 宿主机硬件探针 |
+| `internal/nodeclient/` & `internal/shimclient/` | Go | **M0.5 已落地** | 面向 `ylet` 的 gRPC 客户端（UDS / TCP）与面向 `yl-shim` 的 `ttrpc` UDS 客户端 |
+| `crates/yl-shim-api/` | Rust | **M0.5 已落地** | 基于纯 Rust `ttrpc-codegen` 编译 `api/proto/yuling/shim/v1/` 的轻量 `ttrpc` 契约 crate（零 `protoc` / 零 `tonic`） |
+| `crates/yl-shim/` | Rust | **M0.5 已落地** | `containerd-shim-yuling-v2` 进程（对标 `CubeShim`）：实现标准 `shim-v2` + `ttrpc` `ShimExtService` + 宿主机硬件探针 |
 | `crates/yl-vmm/` | Rust | **M1 新增** | `Hypervisor` Trait 抽象层（M1 `FirecrackerDriver` → M5 自研 `RustVmmDriver`） |
 | `crates/yl-cow/` | Rust | **M1/M2 新增** | XFS `FICLONE` CoW 磁盘引擎 + `userfaultfd` 缺页服务 + 增量脏页快照树（对标 `CubeCoW`） |
 | `crates/yl-net/` | Rust | **M1/M4 新增** | Per-VM 独立 `netns` + 1:1 NAT → TC eBPF 虚拟交换机（对标 `CubeVS`） |
@@ -212,13 +212,13 @@ flowchart TB
 ### M0：工程底座与 Protobuf/gRPC 契约基线（已完成）
 - 完成 Go + Rust Monorepo 骨架、`api/proto/` + `buf` + `protox`/`tonic` 零 `protoc` 契约工具链、宿主机五大内核探针、`yl-agent`（`517 KiB` musl）及双架构（ARM64/AMD64）静态交叉编译与 Lima 嵌套 KVM 验证。
 
-### M0.5：架构边界对齐（进入 M1 前的轻量前置重构）
+### M0.5：架构边界对齐（已完成）
 - **目标**：将代码骨架一次性对齐到最终的 `Go ylet → containerd → Rust yl-shim` 边界，避免在旧边界上堆砌 M1 业务代码。
 - **交付物**：
-  - 将 `ylet` 迁移至 Go（`cmd/ylet` + `internal/ylet`），保留 `Node API v1` gRPC 契约；
+  - 将 `ylet` 迁移至 Go（`cmd/ylet` + `internal/ylet`），保留 `Node API v1` gRPC 契约并原生接入 `containerd/v2/client` Go SDK；
   - 将原 `internal/controlplane` 按 `CubeAPI` / `CubeMaster` 边界拆分为 `internal/apiserver` 与 `internal/master`（通过 `MasterService` 接口解耦，仍由 `cmd/yl-master` 一体化装配启动）；
-  - 将原 `crates/ylet` 演进为 `crates/yl-shim`（`containerd-shim-yuling-v2` 骨架 + `doctor` 宿主机硬件探针 + `api/proto/yuling/shim/v1/shim_ext.proto` 扩展通道）；
-  - 在 `hack/lima/yuling-dev.yaml` 中预装并配置 `containerd`，跑通 Go `yl-master` → Go `ylet` → `containerd` / `yl-shim` 全链路基线检查。
+  - 新增 `api/proto/yuling/shim/v1/shim_ext.proto`（`ttrpc` over UDS）、Go `internal/shimclient` 与纯 Rust `crates/yl-shim-api`（`ttrpc-codegen`），并将原 `crates/ylet` 演进为 `crates/yl-shim`（产出 `containerd-shim-yuling-v2`：`containerd-shim` v2 骨架 + `doctor` 宿主机硬件探针 + `ttrpc` `ShimExtService`，彻底移除 `tonic`/`hyper`/`h2`）；
+  - 在 `hack/lima/yuling-dev.yaml` 中预装并配置系统 `containerd`，跑通 Go `yl-master` → Go `ylet` → `containerd` / Rust `yl-shim` (`ttrpc`) 全链路真机冒烟检查。
 
 ### M1：单机沙箱全生命周期闭环（对齐基础 `Cubelet + CubeShim + VMM + envd`）
 - **交付物**：

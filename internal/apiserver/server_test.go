@@ -1,4 +1,4 @@
-package controlplane_test
+package apiserver_test
 
 import (
 	"context"
@@ -9,34 +9,34 @@ import (
 	"testing"
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
-	"github.com/loitder/yuling/internal/controlplane"
+	"github.com/loitder/yuling/internal/apiserver"
 )
 
-type fakeNode struct {
+type fakeMaster struct {
 	info   *nodev1.NodeInfo
 	report *nodev1.DoctorReport
 	err    error
 }
 
-func (f *fakeNode) Endpoint() string { return "unix:///test/ylet.sock" }
-func (f *fakeNode) Info(_ context.Context) (*nodev1.NodeInfo, error) {
+func (f *fakeMaster) PrimaryNodeEndpoint() string { return "unix:///test/ylet.sock" }
+func (f *fakeMaster) GetPrimaryNodeInfo(_ context.Context) (*nodev1.NodeInfo, error) {
 	return f.info, f.err
 }
-func (f *fakeNode) Doctor(_ context.Context) (*nodev1.DoctorReport, error) {
+func (f *fakeMaster) RunPrimaryNodeDoctor(_ context.Context) (*nodev1.DoctorReport, error) {
 	return f.report, f.err
 }
 
-func newTestServer(t *testing.T, node controlplane.NodeBackend) *controlplane.Server {
+func newTestServer(t *testing.T, svc apiserver.MasterService) *apiserver.Server {
 	t.Helper()
-	srv, err := controlplane.New(controlplane.Config{PrimaryNode: node})
+	srv, err := apiserver.New(apiserver.Config{Master: svc})
 	if err != nil {
-		t.Fatalf("build controlplane server: %v", err)
+		t.Fatalf("build apiserver: %v", err)
 	}
 	return srv
 }
 
-func TestHealthzReflectsDownstreamRustNode(t *testing.T) {
-	srv := newTestServer(t, &fakeNode{
+func TestHealthzReflectsDownstreamNode(t *testing.T) {
+	srv := newTestServer(t, &fakeMaster{
 		info: &nodev1.NodeInfo{
 			NodeVersion: "0.1.0",
 			Os:          "linux",
@@ -52,7 +52,7 @@ func TestHealthzReflectsDownstreamRustNode(t *testing.T) {
 	if rec.Code != http.StatusOK {
 		t.Fatalf("expected 200 OK, got %d: %s", rec.Code, rec.Body.String())
 	}
-	var got controlplane.HealthStatus
+	var got apiserver.HealthStatus
 	if err := json.Unmarshal(rec.Body.Bytes(), &got); err != nil {
 		t.Fatalf("decode HealthStatus: %v", err)
 	}
@@ -62,7 +62,7 @@ func TestHealthzReflectsDownstreamRustNode(t *testing.T) {
 }
 
 func TestHealthzReportsDegradedWhenNodeUnreachable(t *testing.T) {
-	srv := newTestServer(t, &fakeNode{err: errors.New("socket missing")})
+	srv := newTestServer(t, &fakeMaster{err: errors.New("socket missing")})
 
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -73,7 +73,7 @@ func TestHealthzReportsDegradedWhenNodeUnreachable(t *testing.T) {
 }
 
 func TestNodeDoctorAndM1Placeholder(t *testing.T) {
-	srv := newTestServer(t, &fakeNode{
+	srv := newTestServer(t, &fakeMaster{
 		report: &nodev1.DoctorReport{
 			Os:      "linux",
 			Arch:    "aarch64",

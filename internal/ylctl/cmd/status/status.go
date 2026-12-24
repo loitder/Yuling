@@ -13,7 +13,7 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/loitder/yuling/internal/controlplane"
+	"github.com/loitder/yuling/internal/apiserver"
 	cmdutil "github.com/loitder/yuling/internal/ylctl/cmd/util"
 )
 
@@ -47,7 +47,7 @@ func NewCmdStatus(ioStreams cmdutil.IOStreams) *cobra.Command {
 
 	cmd := &cobra.Command{
 		Use:     "status",
-		Short:   "Query Go yl-master control plane and downstream Rust node health",
+		Short:   "Query yl-master control plane and downstream ylet node health",
 		Long:    "Query the northbound yl-master /healthz endpoint and inspect control plane and downstream ylet node status.",
 		Example: statusExample,
 		Args:    cobra.NoArgs,
@@ -112,7 +112,7 @@ func (o *Options) Run(ctx context.Context) error {
 		return fmt.Errorf("ylctl status: read response: %w", err)
 	}
 
-	var health controlplane.HealthStatus
+	var health apiserver.HealthStatus
 	if err := json.Unmarshal(body, &health); err != nil {
 		return fmt.Errorf("ylctl status: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}

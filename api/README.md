@@ -2,7 +2,8 @@
 
 This directory holds language-agnostic API schemas as the single source of truth:
 
-- `proto/yuling/node/v1/`: Southbound Node API v1 gRPC contract shared by the Go control plane (`yl-master`, `ylctl`) and the Rust compute node runtime (`ylet`).
-- `gen/go/`: Auto-generated Go Protobuf/gRPC stubs produced by `make proto` (`buf generate`). Never edit files under `gen/` by hand.
+- `proto/yuling/node/v1/`: Cluster-to-node Node API v1 standard gRPC contract between Go `yl-master`/`ylctl` and Go `ylet`.
+- `proto/yuling/shim/v1/`: Intra-node `ShimExtService` `ttrpc` contract over Unix domain sockets — the Go (`ylet`) ↔ Rust (`yl-shim`) cross-language boundary.
+- `gen/go/`: Auto-generated Go Protobuf, gRPC, and `ttrpc` stubs produced by `make proto` (`buf generate`). Never edit files under `gen/` by hand.
 
-Rust bindings are compiled directly from `proto/` in pure Rust (`protox` + `tonic-prost-build`) by `crates/yl-node-api` during `cargo build`, so neither Go nor Rust builds require a system `protoc` binary.
+Rust `ttrpc` bindings are compiled directly from `proto/yuling/shim/v1/` in pure Rust (`ttrpc-codegen`) by `crates/yl-shim-api` during `cargo build`, so neither Go nor Rust builds require a system `protoc` binary.

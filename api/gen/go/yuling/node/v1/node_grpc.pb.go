@@ -28,8 +28,8 @@ const (
 // For semantics around ctx use and closing/ending streaming RPCs, please refer to https://pkg.go.dev/google.golang.org/grpc/?tab=doc#ClientConn.NewStream.
 //
 // NodeService defines the southbound RPC contract between the Go control plane
-// (yl-master / ylctl) and a Rust ylet compute node over Unix domain sockets or
-// mTLS HTTP/2.
+// (yl-master / ylctl) and a Go ylet compute node agent over Unix domain sockets
+// or mTLS HTTP/2.
 type NodeServiceClient interface {
 	// GetNodeInfo returns runtime identity, health summary, and active sandbox capacity.
 	GetNodeInfo(ctx context.Context, in *GetNodeInfoRequest, opts ...grpc.CallOption) (*GetNodeInfoResponse, error)
@@ -70,8 +70,8 @@ func (c *nodeServiceClient) RunDoctor(ctx context.Context, in *RunDoctorRequest,
 // for forward compatibility.
 //
 // NodeService defines the southbound RPC contract between the Go control plane
-// (yl-master / ylctl) and a Rust ylet compute node over Unix domain sockets or
-// mTLS HTTP/2.
+// (yl-master / ylctl) and a Go ylet compute node agent over Unix domain sockets
+// or mTLS HTTP/2.
 type NodeServiceServer interface {
 	// GetNodeInfo returns runtime identity, health summary, and active sandbox capacity.
 	GetNodeInfo(context.Context, *GetNodeInfoRequest) (*GetNodeInfoResponse, error)

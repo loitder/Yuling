@@ -1,12 +1,15 @@
-//! Node daemon configuration defaults and filesystem layout conventions.
+//! Runtime configuration defaults and filesystem layout conventions for `yl-shim`.
 
 use std::path::{Path, PathBuf};
+
+/// Containerd shim-v2 runtime identifier (`io.containerd.yuling.v2`).
+pub const RUNTIME_ID: &str = "io.containerd.yuling.v2";
 
 /// Default root directory on an XFS (`reflink=1`) volume holding templates and sandboxes.
 pub const DEFAULT_DATA_DIR: &str = "/var/lib/yuling";
 
-/// Default Unix domain socket path where `ylet` serves `Node API v1` to the Go control plane.
-pub const DEFAULT_NODE_SOCKET: &str = "/var/lib/yuling/run/ylet.sock";
+/// Default Unix domain socket path for standalone `ShimExtService` (`ttrpc`) diagnostics.
+pub const DEFAULT_SHIM_EXT_SOCKET: &str = "/var/lib/yuling/run/yl-shim.sock";
 
 /// Runtime paths derived from a node's root data directory.
 #[derive(Clone, Debug, PartialEq, Eq)]

@@ -1,6 +1,7 @@
-// Package controlplane implements the northbound HTTP gateway and orchestrator
-// for Yuling (E2B-compatible endpoints, Streamable MCP, and node health aggregation).
-package controlplane
+// Package apiserver implements the northbound HTTP gateway and protocol adapter
+// for Yuling (E2B-compatible REST, Streamable MCP, and health/diagnostic views),
+// decoupled from the orchestration core via MasterService.
+package apiserver
 
 import (
 	"context"
@@ -16,11 +17,13 @@ import (
 	"github.com/loitder/yuling/pkg/version"
 )
 
-// NodeBackend abstracts communication with a downstream Rust ylet compute node.
-type NodeBackend interface {
-	Endpoint() string
-	Info(ctx context.Context) (*nodev1.NodeInfo, error)
-	Doctor(ctx context.Context) (*nodev1.DoctorReport, error)
+// MasterService defines the orchestration operations consumed by the northbound
+// HTTP API server. It can be satisfied by an in-process master.Service or a
+// future remote gRPC client when cmd/yl-api is deployed independently.
+type MasterService interface {
+	PrimaryNodeEndpoint() string
+	GetPrimaryNodeInfo(ctx context.Context) (*nodev1.NodeInfo, error)
+	RunPrimaryNodeDoctor(ctx context.Context) (*nodev1.DoctorReport, error)
 }
 
 // NodeStatus is the northbound HTTP summary representation of a downstream ylet node.
@@ -33,7 +36,7 @@ type NodeStatus struct {
 	ActiveSandboxes uint32 `json:"active_sandboxes"`
 }
 
-// HealthStatus is returned by GET /healthz on the Go control plane.
+// HealthStatus is returned by GET /healthz on the northbound API server.
 type HealthStatus struct {
 	ControlPlaneVersion string      `json:"control_plane_version"`
 	Status              string      `json:"status"`
@@ -55,15 +58,15 @@ const (
 	DefaultShutdownTimeout   = 5 * time.Second
 )
 
-// Config configures a controlplane Server.
+// Config configures a northbound HTTP Server.
 type Config struct {
 	Addr              string
 	ReadHeaderTimeout time.Duration
 	ShutdownTimeout   time.Duration
-	PrimaryNode       NodeBackend
+	Master            MasterService
 }
 
-// Server serves northbound HTTP routes backed by downstream ylet nodes.
+// Server serves northbound HTTP/REST and MCP routes backed by a MasterService.
 type Server struct {
 	cfg Config
 	mux *http.ServeMux
@@ -71,8 +74,8 @@ type Server struct {
 
 // New constructs a Server from cfg, applying safe defaults for zero-valued timeouts.
 func New(cfg Config) (*Server, error) {
-	if cfg.PrimaryNode == nil {
-		return nil, errors.New("controlplane: PrimaryNode must not be nil")
+	if cfg.Master == nil {
+		return nil, errors.New("apiserver: Master must not be nil")
 	}
 	if cfg.Addr == "" {
 		cfg.Addr = DefaultAddr
@@ -111,7 +114,7 @@ func (s *Server) Run(ctx context.Context) error {
 			"yl-master %s listening on http://%s (downstream node=%s)",
 			version.Short(),
 			s.cfg.Addr,
-			s.cfg.PrimaryNode.Endpoint(),
+			s.cfg.Master.PrimaryNodeEndpoint(),
 		)
 		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
 			errCh <- err
@@ -133,7 +136,7 @@ func (s *Server) registerRoutes() {
 	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
 	s.mux.HandleFunc("GET /v1/nodes/primary/doctor", s.handleNodeDoctor)
 
-	// E2B-compatible sandbox lifecycle routes (wired to ylet in M1).
+	// E2B-compatible sandbox lifecycle routes (wired to master/ylet in M1).
 	s.mux.HandleFunc("GET /sandboxes", s.handleM1Placeholder)
 	s.mux.HandleFunc("POST /sandboxes", s.handleM1Placeholder)
 
@@ -143,12 +146,12 @@ func (s *Server) registerRoutes() {
 }
 
 func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	info, err := s.cfg.PrimaryNode.Info(r.Context())
+	info, err := s.cfg.Master.GetPrimaryNodeInfo(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, HealthStatus{
 			ControlPlaneVersion: version.Short(),
 			Status:              "degraded",
-			NodeEndpoint:        s.cfg.PrimaryNode.Endpoint(),
+			NodeEndpoint:        s.cfg.Master.PrimaryNodeEndpoint(),
 			Error:               err.Error(),
 		})
 		return
@@ -163,7 +166,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, code, HealthStatus{
 		ControlPlaneVersion: version.Short(),
 		Status:              status,
-		NodeEndpoint:        s.cfg.PrimaryNode.Endpoint(),
+		NodeEndpoint:        s.cfg.Master.PrimaryNodeEndpoint(),
 		Node: &NodeStatus{
 			NodeVersion:     info.GetNodeVersion(),
 			OS:              info.GetOs(),
@@ -176,7 +179,7 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 }
 
 func (s *Server) handleNodeDoctor(w http.ResponseWriter, r *http.Request) {
-	report, err := s.cfg.PrimaryNode.Doctor(r.Context())
+	report, err := s.cfg.Master.RunPrimaryNodeDoctor(r.Context())
 	if err != nil {
 		writeError(w, http.StatusBadGateway, "node_unreachable", err.Error())
 		return

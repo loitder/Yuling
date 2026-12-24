@@ -3,17 +3,11 @@ package app
 
 import (
 	"context"
-	"errors"
 	"fmt"
-	"sync"
 
 	"github.com/loitder/yuling/cmd/yl-master/app/options"
-	"github.com/loitder/yuling/internal/apiserver"
-	"github.com/loitder/yuling/internal/master"
 	"github.com/loitder/yuling/pkg/app"
 )
-
-var _ apiserver.MasterService = (*master.Service)(nil)
 
 const (
 	binaryName  = "yl-master"
@@ -46,67 +40,14 @@ func run(opts *options.ServerOptions) app.RunFunc {
 	return func(ctx context.Context) error {
 		cfg, err := opts.Config()
 		if err != nil {
-			return fmt.Errorf("build server config: %w", err)
+			return fmt.Errorf("build yl-master config: %w", err)
 		}
 
-		masterSvc, err := master.New(master.Config{
-			HeartbeatInterval: cfg.HeartbeatInterval,
-			NodeLeaseTTL:      cfg.NodeLeaseTTL,
-		})
+		srv, err := cfg.Complete().NewServer()
 		if err != nil {
-			return fmt.Errorf("create master service: %w", err)
-		}
-		defer func() { _ = masterSvc.Close() }()
-
-		clusterGRPC, err := master.NewClusterGRPCServer(master.ClusterGRPCConfig{
-			ListenEndpoint:  cfg.ClusterGRPCListen,
-			ShutdownTimeout: cfg.ShutdownTimeout,
-			Service:         masterSvc,
-		})
-		if err != nil {
-			return fmt.Errorf("create cluster gRPC server: %w", err)
+			return fmt.Errorf("create yl-master server: %w", err)
 		}
 
-		apiSrv, err := apiserver.New(apiserver.Config{
-			Addr:              cfg.ListenAddr,
-			ReadHeaderTimeout: cfg.ReadHeaderTimeout,
-			ShutdownTimeout:   cfg.ShutdownTimeout,
-			Master:            masterSvc,
-		})
-		if err != nil {
-			return fmt.Errorf("create apiserver: %w", err)
-		}
-
-		runCtx, cancel := context.WithCancel(ctx)
-		defer cancel()
-
-		errCh := make(chan error, 2)
-		var wg sync.WaitGroup
-		wg.Add(2)
-
-		go func() {
-			defer wg.Done()
-			if err := clusterGRPC.Run(runCtx); err != nil {
-				errCh <- fmt.Errorf("cluster gRPC server: %w", err)
-				cancel()
-			}
-		}()
-
-		go func() {
-			defer wg.Done()
-			if err := apiSrv.Run(runCtx); err != nil {
-				errCh <- fmt.Errorf("northbound apiserver: %w", err)
-				cancel()
-			}
-		}()
-
-		wg.Wait()
-		close(errCh)
-
-		var errs []error
-		for runErr := range errCh {
-			errs = append(errs, runErr)
-		}
-		return errors.Join(errs...)
+		return srv.Run(ctx)
 	}
 }

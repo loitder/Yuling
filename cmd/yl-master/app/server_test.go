@@ -24,19 +24,18 @@ func TestMasterExampleYAMLConfigLoadsAndValidates(t *testing.T) {
 		app.WithIOStreams(&out, &errOut),
 		app.WithRunFunc(func(context.Context) error { return nil }),
 	)
-	application.Command().SetArgs([]string{"-c", cfgPath, "--listen", "0.0.0.0:18080"})
+	application.Command().SetArgs([]string{"-c", cfgPath, "--http.addr", "0.0.0.0:18080"})
 
 	if err := application.RunContext(context.Background()); err != nil {
 		t.Fatalf("load configs/yl-master.yaml: %v", err)
 	}
 	if opts.HTTP.Addr != "0.0.0.0:18080" {
-		t.Fatalf("expected CLI --listen override, got %q", opts.HTTP.Addr)
+		t.Fatalf("expected CLI --http.addr override, got %q", opts.HTTP.Addr)
 	}
 	if opts.ClusterGRPC.Endpoint != "127.0.0.1:9080" || opts.Lease.NodeLeaseTTL != 15*time.Second {
 		t.Fatalf("unexpected YAML options: grpc=%+v lease=%+v", opts.ClusterGRPC, opts.Lease)
 	}
 
-	// Ensure production NewApp wires --config cleanly.
 	prod := masterapp.NewApp(app.WithIOStreams(&out, &errOut))
 	if prod.Command().Flags().Lookup("config") == nil {
 		t.Fatal("expected yl-master to register --config flag")

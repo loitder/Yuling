@@ -1,4 +1,4 @@
-// Package options defines categorized CLI option groups for yl-master and
+// Package options defines categorized CLI/YAML option groups for yl-master and
 // translates validated flags into an internal/ylmaster.Config.
 package options
 
@@ -18,8 +18,8 @@ import (
 
 // LeaseOptions configures compute node heartbeat cadence and lease expiration.
 type LeaseOptions struct {
-	HeartbeatInterval time.Duration `mapstructure:"heartbeat_interval"`
-	NodeLeaseTTL      time.Duration `mapstructure:"node_lease_ttl"`
+	HeartbeatInterval time.Duration `mapstructure:"heartbeat-interval"`
+	NodeLeaseTTL      time.Duration `mapstructure:"node-lease-ttl"`
 }
 
 // NewLeaseOptions returns LeaseOptions populated with cluster defaults.
@@ -30,23 +30,23 @@ func NewLeaseOptions() *LeaseOptions {
 	}
 }
 
-// AddFlags binds cluster lease flags onto fs.
+// AddFlags binds dotted cluster lease flags onto fs.
 func (o *LeaseOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.DurationVar(&o.HeartbeatInterval, "heartbeat-interval", o.HeartbeatInterval, "Heartbeat interval advertised to joining ylet nodes")
-	fs.DurationVar(&o.NodeLeaseTTL, "node-lease-ttl", o.NodeLeaseTTL, "Lease expiration window before a silent ylet node is marked down")
+	fs.DurationVar(&o.HeartbeatInterval, "lease.heartbeat-interval", o.HeartbeatInterval, "Heartbeat interval advertised to joining ylet nodes")
+	fs.DurationVar(&o.NodeLeaseTTL, "lease.node-lease-ttl", o.NodeLeaseTTL, "Lease expiration window before a silent ylet node is marked down")
 }
 
 // Validate ensures heartbeat and lease durations are positive and ordered.
 func (o *LeaseOptions) Validate() error {
 	var errs []error
 	if o.HeartbeatInterval <= 0 {
-		errs = append(errs, errors.New("--heartbeat-interval must be positive"))
+		errs = append(errs, errors.New("--lease.heartbeat-interval must be positive"))
 	}
 	if o.NodeLeaseTTL <= 0 {
-		errs = append(errs, errors.New("--node-lease-ttl must be positive"))
+		errs = append(errs, errors.New("--lease.node-lease-ttl must be positive"))
 	}
 	if o.HeartbeatInterval > 0 && o.NodeLeaseTTL > 0 && o.NodeLeaseTTL <= o.HeartbeatInterval {
-		errs = append(errs, fmt.Errorf("--node-lease-ttl (%s) must exceed --heartbeat-interval (%s)", o.NodeLeaseTTL, o.HeartbeatInterval))
+		errs = append(errs, fmt.Errorf("--lease.node-lease-ttl (%s) must exceed --lease.heartbeat-interval (%s)", o.NodeLeaseTTL, o.HeartbeatInterval))
 	}
 	return errors.Join(errs...)
 }
@@ -54,7 +54,7 @@ func (o *LeaseOptions) Validate() error {
 // ServerOptions aggregates subsystem option structs for the yl-master daemon.
 type ServerOptions struct {
 	HTTP        *pkgoptions.HTTPOptions `mapstructure:"http"`
-	ClusterGRPC *pkgoptions.GRPCOptions `mapstructure:"cluster_grpc"`
+	ClusterGRPC *pkgoptions.GRPCOptions `mapstructure:"cluster-grpc"`
 	Lease       *LeaseOptions           `mapstructure:"lease"`
 }
 
@@ -68,12 +68,12 @@ func NewServerOptions() *ServerOptions {
 	return &ServerOptions{
 		HTTP: pkgoptions.NewHTTPOptions(
 			apiserver.DefaultAddr,
-			"Northbound HTTP/MCP listen address",
+			pkgoptions.WithHTTPListenUsage("Northbound HTTP/MCP listen address"),
 		),
 		ClusterGRPC: pkgoptions.NewGRPCOptions(
 			master.DefaultClusterGRPCAddr,
-			pkgoptions.WithFlagPrefix("grpc-"),
-			pkgoptions.WithListenUsage("Internal ClusterService gRPC listen endpoint for ylet registration/heartbeats (host:port or unix:///...)"),
+			pkgoptions.WithGRPCPrefix("cluster-grpc"),
+			pkgoptions.WithGRPCListenUsage("Internal ClusterService gRPC listen endpoint for ylet registration/heartbeats (host:port or unix:///...)"),
 		),
 		Lease: NewLeaseOptions(),
 	}
@@ -108,7 +108,7 @@ func (o *ServerOptions) Validate() error {
 	)
 }
 
-// Config converts validated CLI options into a runtime ylmaster.Config.
+// Config converts validated CLI/YAML options into a runtime ylmaster.Config.
 func (o *ServerOptions) Config() (*ylmaster.Config, error) {
 	return &ylmaster.Config{
 		APIServer: apiserver.Config{

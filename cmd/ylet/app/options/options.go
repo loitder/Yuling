@@ -1,5 +1,5 @@
-// Package options defines categorized CLI option groups for ylet and translates
-// validated flags into an internal/ylet.DaemonConfig.
+// Package options defines categorized CLI/YAML option groups for ylet and
+// translates validated flags into an internal/ylet.DaemonConfig.
 package options
 
 import (
@@ -19,32 +19,32 @@ import (
 
 // NodeOptions holds node identity, storage root, and preflight flags for ylet.
 type NodeOptions struct {
-	NodeID            string `mapstructure:"node_id"`
-	AdvertiseEndpoint string `mapstructure:"advertise_endpoint"`
-	DataDir           string `mapstructure:"data_dir"`
-	SkipPreflight     bool   `mapstructure:"skip_preflight"`
+	ID                string `mapstructure:"id"`
+	AdvertiseEndpoint string `mapstructure:"advertise-endpoint"`
+	DataDir           string `mapstructure:"data-dir"`
+	SkipPreflight     bool   `mapstructure:"skip-preflight"`
 }
 
 // NewNodeOptions returns NodeOptions populated with host defaults.
 func NewNodeOptions() *NodeOptions {
 	host, _ := os.Hostname()
 	return &NodeOptions{
-		NodeID:  strings.TrimSpace(host),
+		ID:      strings.TrimSpace(host),
 		DataDir: ylet.DefaultDataDir,
 	}
 }
 
-// AddFlags binds node identity and storage flags onto fs.
+// AddFlags binds dotted node identity and storage flags onto fs.
 func (o *NodeOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.NodeID, "node-id", o.NodeID, "Unique compute node identifier registered with yl-master (defaults to hostname)")
-	fs.StringVar(&o.AdvertiseEndpoint, "advertise-endpoint", o.AdvertiseEndpoint, "Node API v1 endpoint advertised to yl-master (defaults to --listen)")
-	fs.StringVar(&o.DataDir, "data-dir", o.DataDir, "Root XFS (reflink=1) data directory for templates and sandboxes")
-	fs.BoolVar(&o.SkipPreflight, "skip-preflight", o.SkipPreflight, "Start Node API v1 even if preflight checks report failures")
+	fs.StringVar(&o.ID, "node.id", o.ID, "Unique compute node identifier registered with yl-master (defaults to hostname)")
+	fs.StringVar(&o.AdvertiseEndpoint, "node.advertise-endpoint", o.AdvertiseEndpoint, "Node API v1 endpoint advertised to yl-master (defaults to --grpc.endpoint)")
+	fs.StringVar(&o.DataDir, "node.data-dir", o.DataDir, "Root XFS (reflink=1) data directory for templates and sandboxes")
+	fs.BoolVar(&o.SkipPreflight, "node.skip-preflight", o.SkipPreflight, "Start Node API v1 even if preflight checks report failures")
 }
 
 // Complete normalizes parsed node options.
 func (o *NodeOptions) Complete() error {
-	o.NodeID = strings.TrimSpace(o.NodeID)
+	o.ID = strings.TrimSpace(o.ID)
 	o.AdvertiseEndpoint = strings.TrimSpace(o.AdvertiseEndpoint)
 	o.DataDir = strings.TrimSpace(o.DataDir)
 	return nil
@@ -53,14 +53,14 @@ func (o *NodeOptions) Complete() error {
 // Validate checks node options.
 func (o *NodeOptions) Validate() error {
 	if o.DataDir == "" {
-		return errors.New("--data-dir must not be empty")
+		return errors.New("--node.data-dir must not be empty")
 	}
 	return nil
 }
 
 // ClusterOptions holds control-plane registration flags for ylet.
 type ClusterOptions struct {
-	MasterEndpoint string `mapstructure:"master_endpoint"`
+	MasterEndpoint string `mapstructure:"master-endpoint"`
 }
 
 // NewClusterOptions returns ClusterOptions with defaults.
@@ -68,9 +68,9 @@ func NewClusterOptions() *ClusterOptions {
 	return &ClusterOptions{}
 }
 
-// AddFlags binds cluster registration flags onto fs.
+// AddFlags binds dotted cluster registration flags onto fs.
 func (o *ClusterOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.MasterEndpoint, "master-endpoint", o.MasterEndpoint, "Optional yl-master ClusterService gRPC endpoint (host:port or unix:///...) for active node registration & heartbeats")
+	fs.StringVar(&o.MasterEndpoint, "cluster.master-endpoint", o.MasterEndpoint, "Optional yl-master ClusterService gRPC endpoint (host:port or unix:///...) for active node registration & heartbeats")
 }
 
 // Complete normalizes cluster options.
@@ -86,9 +86,9 @@ func (o *ClusterOptions) Validate() error {
 
 // RuntimeOptions holds containerd and Rust yl-shim runtime integration flags.
 type RuntimeOptions struct {
-	ContainerdSocket string `mapstructure:"containerd_socket"`
-	ShimBinary       string `mapstructure:"shim_binary"`
-	ShimExtSocket    string `mapstructure:"shim_ext_socket"`
+	ContainerdSocket string `mapstructure:"containerd-socket"`
+	ShimBinary       string `mapstructure:"shim-binary"`
+	ShimExtSocket    string `mapstructure:"shim-ext-socket"`
 }
 
 // NewRuntimeOptions returns RuntimeOptions populated with runtime defaults.
@@ -99,11 +99,11 @@ func NewRuntimeOptions() *RuntimeOptions {
 	}
 }
 
-// AddFlags binds containerd and yl-shim flags onto fs.
+// AddFlags binds dotted containerd and yl-shim flags onto fs.
 func (o *RuntimeOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.ContainerdSocket, "containerd-socket", o.ContainerdSocket, "containerd Unix domain socket path")
-	fs.StringVar(&o.ShimBinary, "shim-binary", o.ShimBinary, "Rust containerd-shim-v2 executable name or path")
-	fs.StringVar(&o.ShimExtSocket, "shim-ext-socket", o.ShimExtSocket, "Optional Rust yl-shim ttrpc Unix socket (unix:///...) for live ShimExtService calls")
+	fs.StringVar(&o.ContainerdSocket, "runtime.containerd-socket", o.ContainerdSocket, "containerd Unix domain socket path")
+	fs.StringVar(&o.ShimBinary, "runtime.shim-binary", o.ShimBinary, "Rust containerd-shim-v2 executable name or path")
+	fs.StringVar(&o.ShimExtSocket, "runtime.shim-ext-socket", o.ShimExtSocket, "Optional Rust yl-shim ttrpc Unix socket (unix:///...) for live ShimExtService calls")
 }
 
 // Complete normalizes runtime options.
@@ -118,10 +118,10 @@ func (o *RuntimeOptions) Complete() error {
 func (o *RuntimeOptions) Validate() error {
 	var errs []error
 	if o.ContainerdSocket == "" {
-		errs = append(errs, errors.New("--containerd-socket must not be empty"))
+		errs = append(errs, errors.New("--runtime.containerd-socket must not be empty"))
 	}
 	if o.ShimBinary == "" && o.ShimExtSocket == "" {
-		errs = append(errs, errors.New("at least one of --shim-binary or --shim-ext-socket must be set"))
+		errs = append(errs, errors.New("at least one of --runtime.shim-binary or --runtime.shim-ext-socket must be set"))
 	}
 	return errors.Join(errs...)
 }
@@ -145,7 +145,7 @@ func NewServerOptions() *ServerOptions {
 		Node: NewNodeOptions(),
 		GRPC: pkgoptions.NewGRPCOptions(
 			nodeclient.DefaultEndpoint,
-			pkgoptions.WithListenUsage("Node API v1 gRPC listen endpoint (unix:///... or grpc://host:port)"),
+			pkgoptions.WithGRPCListenUsage("Node API v1 gRPC listen endpoint (unix:///... or grpc://host:port)"),
 		),
 		Cluster: NewClusterOptions(),
 		Runtime: NewRuntimeOptions(),
@@ -192,7 +192,7 @@ func (o *ServerOptions) Validate() error {
 	)
 }
 
-// Config converts validated CLI options into a runtime ylet.DaemonConfig.
+// Config converts validated CLI/YAML options into a runtime ylet.DaemonConfig.
 func (o *ServerOptions) Config() (*ylet.DaemonConfig, error) {
 	var hostProber ylet.HostProber
 	var shimProber ylet.ShimProber
@@ -200,7 +200,7 @@ func (o *ServerOptions) Config() (*ylet.DaemonConfig, error) {
 	if o.Runtime.ShimExtSocket != "" {
 		sc, err := shimclient.New(o.Runtime.ShimExtSocket)
 		if err != nil {
-			return nil, fmt.Errorf("invalid --shim-ext-socket: %w", err)
+			return nil, fmt.Errorf("invalid --runtime.shim-ext-socket: %w", err)
 		}
 		tp, err := ylet.NewTTRPCProber(sc)
 		if err != nil {
@@ -225,7 +225,7 @@ func (o *ServerOptions) Config() (*ylet.DaemonConfig, error) {
 		},
 		SkipPreflight:     o.Node.SkipPreflight,
 		MasterEndpoint:    o.Cluster.MasterEndpoint,
-		NodeID:            o.Node.NodeID,
+		NodeID:            o.Node.ID,
 		AdvertiseEndpoint: o.Node.AdvertiseEndpoint,
 	}, nil
 }

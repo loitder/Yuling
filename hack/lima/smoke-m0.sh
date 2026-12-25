@@ -33,10 +33,10 @@ echo "[1/6] Verifying standalone Rust containerd-shim-yuling-v2 doctor against X
 
 echo "[2/6] Starting Go yl-master (zero static node config; HTTP=$HTTP_ADDR, ClusterGRPC=$CLUSTER_GRPC_ADDR)..."
 "$BIN_DIR/yl-master" \
-  --listen "$HTTP_ADDR" \
-  --grpc-listen "$CLUSTER_GRPC_ADDR" \
-  --heartbeat-interval 1s \
-  --node-lease-ttl 5s >"$WORK_DIR/yl-master.log" 2>&1 &
+  --http.addr "$HTTP_ADDR" \
+  --cluster-grpc.endpoint "$CLUSTER_GRPC_ADDR" \
+  --lease.heartbeat-interval 1s \
+  --lease.node-lease-ttl 5s >"$WORK_DIR/yl-master.log" 2>&1 &
 server_pid=$!
 
 for _ in {1..50}; do
@@ -66,13 +66,13 @@ done
 
 echo "[4/6] Starting Go ylet ($NODE_ID) with active registration & heartbeat to $CLUSTER_GRPC_ADDR..."
 "$BIN_DIR/ylet" \
-  --node-id "$NODE_ID" \
-  --data-dir "$DATA_DIR" \
-  --listen "unix://$NODE_SOCK" \
-  --advertise-endpoint "unix://$NODE_SOCK" \
-  --master-endpoint "$CLUSTER_GRPC_ADDR" \
-  --containerd-socket "$CONTAINERD_SOCK" \
-  --shim-ext-socket "unix://$SHIM_SOCK" >"$WORK_DIR/ylet.log" 2>&1 &
+  --node.id "$NODE_ID" \
+  --node.data-dir "$DATA_DIR" \
+  --grpc.endpoint "unix://$NODE_SOCK" \
+  --node.advertise-endpoint "unix://$NODE_SOCK" \
+  --cluster.master-endpoint "$CLUSTER_GRPC_ADDR" \
+  --runtime.containerd-socket "$CONTAINERD_SOCK" \
+  --runtime.shim-ext-socket "unix://$SHIM_SOCK" >"$WORK_DIR/ylet.log" 2>&1 &
 node_pid=$!
 
 ready=false

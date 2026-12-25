@@ -10,11 +10,11 @@ import (
 )
 
 func TestHTTPOptionsValidationAndFlags(t *testing.T) {
-	o := pkgoptions.NewHTTPOptions("127.0.0.1:8080", "HTTP listen addr")
+	o := pkgoptions.NewHTTPOptions("127.0.0.1:8080", pkgoptions.WithHTTPListenUsage("HTTP listen addr"))
 	fs := pflag.NewFlagSet("http", pflag.ContinueOnError)
 	o.AddFlags(fs)
 
-	if err := fs.Parse([]string{"--listen", " 0.0.0.0:9000 ", "--http-read-header-timeout", "3s"}); err != nil {
+	if err := fs.Parse([]string{"--http.addr", " 0.0.0.0:9000 ", "--http.read-header-timeout", "3s"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
 	if err := o.Complete(); err != nil {
@@ -37,13 +37,13 @@ func TestHTTPOptionsValidationAndFlags(t *testing.T) {
 func TestGRPCOptionsPrefixAndValidation(t *testing.T) {
 	o := pkgoptions.NewGRPCOptions(
 		"127.0.0.1:9080",
-		pkgoptions.WithFlagPrefix("grpc-"),
-		pkgoptions.WithListenUsage("Cluster gRPC listen"),
+		pkgoptions.WithGRPCPrefix("cluster-grpc"),
+		pkgoptions.WithGRPCListenUsage("Cluster gRPC listen"),
 	)
 	fs := pflag.NewFlagSet("grpc", pflag.ContinueOnError)
 	o.AddFlags(fs)
 
-	if err := fs.Parse([]string{"--grpc-listen", " unix:///tmp/cluster.sock ", "--grpc-shutdown-timeout", "4s"}); err != nil {
+	if err := fs.Parse([]string{"--cluster-grpc.endpoint", " unix:///tmp/cluster.sock ", "--cluster-grpc.shutdown-timeout", "4s"}); err != nil {
 		t.Fatalf("parse flags: %v", err)
 	}
 	if err := o.Complete(); err != nil {

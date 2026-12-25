@@ -35,8 +35,8 @@ func newSampleOptions() *sampleOptions {
 func (o *sampleOptions) Flags() app.NamedFlagSets {
 	fss := app.NewNamedFlagSets()
 	fs := fss.FlagSet("HTTP")
-	fs.StringVar(&o.HTTP.Addr, "listen", o.HTTP.Addr, "HTTP listen address")
-	fs.DurationVar(&o.HTTP.Timeout, "timeout", o.HTTP.Timeout, "HTTP timeout")
+	fs.StringVar(&o.HTTP.Addr, "http.addr", o.HTTP.Addr, "HTTP listen address")
+	fs.DurationVar(&o.HTTP.Timeout, "http.timeout", o.HTTP.Timeout, "HTTP timeout")
 	fs.BoolVar(&o.Enabled, "enabled", o.Enabled, "Enable feature")
 	return fss
 }
@@ -120,7 +120,7 @@ func TestConfigPrecedenceDefaultsYAMLEnvCLI(t *testing.T) {
 		}
 
 		opts := newSampleOptions()
-		if err := runSampleApp(t, opts, []string{"-c", cfgPath, "--listen", "127.0.0.1:19999"}); err != nil {
+		if err := runSampleApp(t, opts, []string{"-c", cfgPath, "--http.addr", "127.0.0.1:19999"}); err != nil {
 			t.Fatalf("runSampleApp: %v", err)
 		}
 		if opts.HTTP.Addr != "127.0.0.1:19999" {

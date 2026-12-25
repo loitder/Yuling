@@ -13,7 +13,7 @@ const (
 	binaryName  = "ylet"
 	commandDesc = `The ylet daemon is the Go compute node agent of Yuling (aligned with Cubelet).
 It serves Node API v1 (gRPC) to yl-master/ylctl, actively registers and sends
-lease heartbeats to yl-master when --master-endpoint is set, and orchestrates
+lease heartbeats to yl-master when --cluster.master-endpoint is set, and orchestrates
 local containerd plus the Rust yl-shim (containerd-shim-yuling-v2) runtime over ttrpc.`
 )
 

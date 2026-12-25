@@ -1,4 +1,6 @@
 # Example configuration for yl-master (control plane: apiserver + master).
+# CLI flags mirror YAML paths 1:1 (e.g. --http.addr, --cluster-grpc.endpoint, --lease.node-lease-ttl).
+#
 # Usage:
 #   yl-master -c configs/yl-master.yaml
 # Environment overrides (prefix YL_MASTER_):
@@ -8,13 +10,13 @@
 
 http:
   addr: 127.0.0.1:8080
-  read_header_timeout: 10s
-  shutdown_timeout: 5s
+  read-header-timeout: 10s
+  shutdown-timeout: 5s
 
-cluster_grpc:
+cluster-grpc:
   endpoint: 127.0.0.1:9080
-  shutdown_timeout: 5s
+  shutdown-timeout: 5s
 
 lease:
-  heartbeat_interval: 5s
-  node_lease_ttl: 15s
+  heartbeat-interval: 5s
+  node-lease-ttl: 15s

@@ -17,24 +17,24 @@ const DefaultGRPCShutdownTimeout = 5 * time.Second
 // GRPCOptions holds CLI flags and YAML/env bindings for a gRPC server subsystem (TCP or Unix socket).
 type GRPCOptions struct {
 	Endpoint        string        `mapstructure:"endpoint"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown-timeout"`
 
-	flagPrefix  string
+	prefix      string
 	listenUsage string
 }
 
-// GRPCOption customizes flag naming or help text for GRPCOptions.
+// GRPCOption customizes dotted prefix or help text for GRPCOptions.
 type GRPCOption func(*GRPCOptions)
 
-// WithFlagPrefix sets a prefix (for example "grpc-") for the bound flag names.
-func WithFlagPrefix(prefix string) GRPCOption {
+// WithGRPCPrefix sets the dotted section prefix (defaults to "grpc", e.g. "cluster-grpc").
+func WithGRPCPrefix(prefix string) GRPCOption {
 	return func(o *GRPCOptions) {
-		o.flagPrefix = prefix
+		o.prefix = strings.Trim(strings.TrimSpace(prefix), ".")
 	}
 }
 
-// WithListenUsage overrides the help text for the listen endpoint flag.
-func WithListenUsage(usage string) GRPCOption {
+// WithGRPCListenUsage overrides the help text for the endpoint flag.
+func WithGRPCListenUsage(usage string) GRPCOption {
 	return func(o *GRPCOptions) {
 		o.listenUsage = usage
 	}
@@ -50,6 +50,7 @@ func NewGRPCOptions(defaultEndpoint string, opts ...GRPCOption) *GRPCOptions {
 	o := &GRPCOptions{
 		Endpoint:        defaultEndpoint,
 		ShutdownTimeout: DefaultGRPCShutdownTimeout,
+		prefix:          "grpc",
 		listenUsage:     "gRPC listen endpoint (unix:///... or host:port)",
 	}
 	for _, opt := range opts {
@@ -60,18 +61,17 @@ func NewGRPCOptions(defaultEndpoint string, opts ...GRPCOption) *GRPCOptions {
 	return o
 }
 
-func (o *GRPCOptions) listenFlagName() string {
-	return o.flagPrefix + "listen"
+func (o *GRPCOptions) flagName(field string) string {
+	if o.prefix == "" {
+		return field
+	}
+	return o.prefix + "." + field
 }
 
-func (o *GRPCOptions) shutdownFlagName() string {
-	return o.flagPrefix + "shutdown-timeout"
-}
-
-// AddFlags binds gRPC server flags onto fs.
+// AddFlags binds dotted gRPC server flags onto fs.
 func (o *GRPCOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.Endpoint, o.listenFlagName(), o.Endpoint, o.listenUsage)
-	fs.DurationVar(&o.ShutdownTimeout, o.shutdownFlagName(), o.ShutdownTimeout, "Graceful gRPC shutdown timeout")
+	fs.StringVar(&o.Endpoint, o.flagName("endpoint"), o.Endpoint, o.listenUsage)
+	fs.DurationVar(&o.ShutdownTimeout, o.flagName("shutdown-timeout"), o.ShutdownTimeout, "Graceful gRPC shutdown timeout")
 }
 
 // Complete normalizes parsed gRPC options.
@@ -84,10 +84,10 @@ func (o *GRPCOptions) Complete() error {
 func (o *GRPCOptions) Validate() error {
 	var errs []error
 	if o.Endpoint == "" {
-		errs = append(errs, fmt.Errorf("--%s must not be empty", o.listenFlagName()))
+		errs = append(errs, fmt.Errorf("--%s must not be empty", o.flagName("endpoint")))
 	}
 	if o.ShutdownTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("--%s must be positive", o.shutdownFlagName()))
+		errs = append(errs, fmt.Errorf("--%s must be positive", o.flagName("shutdown-timeout")))
 	}
 	return errors.Join(errs...)
 }

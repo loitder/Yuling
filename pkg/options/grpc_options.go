@@ -14,10 +14,10 @@ import (
 // DefaultGRPCShutdownTimeout bounds graceful gRPC server draining.
 const DefaultGRPCShutdownTimeout = 5 * time.Second
 
-// GRPCOptions holds CLI flags for a gRPC server subsystem (TCP or Unix socket).
+// GRPCOptions holds CLI flags and YAML/env bindings for a gRPC server subsystem (TCP or Unix socket).
 type GRPCOptions struct {
-	Endpoint        string
-	ShutdownTimeout time.Duration
+	Endpoint        string        `mapstructure:"endpoint"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown_timeout"`
 
 	flagPrefix  string
 	listenUsage string

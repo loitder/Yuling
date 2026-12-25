@@ -1,0 +1,20 @@
+# Example configuration for yl-master (control plane: apiserver + master).
+# Usage:
+#   yl-master -c configs/yl-master.yaml
+# Environment overrides (prefix YL_MASTER_):
+#   YL_MASTER_HTTP_ADDR=0.0.0.0:8080
+#   YL_MASTER_CLUSTER_GRPC_ENDPOINT=0.0.0.0:9080
+#   YL_MASTER_LEASE_NODE_LEASE_TTL=20s
+
+http:
+  addr: 127.0.0.1:8080
+  read_header_timeout: 10s
+  shutdown_timeout: 5s
+
+cluster_grpc:
+  endpoint: 127.0.0.1:9080
+  shutdown_timeout: 5s
+
+lease:
+  heartbeat_interval: 5s
+  node_lease_ttl: 15s

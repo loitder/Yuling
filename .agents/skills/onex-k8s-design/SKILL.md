@@ -67,7 +67,8 @@ go mod tidy                # 依赖有变动时执行
 
 ### CLI 与 Options / Config 分层核心原则
 
-- **通用子选项放 `pkg/options/`，服务专属选项按子系统组合，绝不平铺。** HTTP、gRPC、Redis、TLS、Metrics 等可跨二进制复用的配置各自独立成 struct（带 `AddFlags(*pflag.FlagSet)`、`Complete()`、`Validate()`，支持 `WithFlagPrefix` 适配单进程多端点）；各服务的 `ServerOptions` 只做子选项组合与委托校验。
+- **通用子选项放 `pkg/options/`，服务专属选项按子系统组合，绝不平铺。** HTTP、gRPC、Redis、TLS、Metrics 等可跨二进制复用的配置各自独立成 struct（带 `AddFlags(*pflag.FlagSet)`、`Complete()`、`Validate()` 与 `mapstructure:"..."` tag，支持 `WithFlagPrefix` 适配单进程多端点）；各服务的 `ServerOptions` 只做子选项组合与委托校验。
+- **YAML / 环境变量配置加载统一收敛在 `pkg/app/config.go`（零全局 `viper` 单例）。** 全仓库只有 `pkg/app/config.go` 引入 `viper`（每次执行独立创建 `viper.New()`），`pkg/options`、`cmd/*/app/options` 与 `internal/*` 均保持零 `viper` 依赖；通过反射按 `mapstructure` tag 自动 `BindEnv` + `UnmarshalExact` 严格拒错 + 回放 CLI 显式 Flag，保证严格优先级 **`默认值 < YAML < 环境变量 < CLI 显式 Flag`**。
 - **严格区分 `cmd/<svc>/app/options` 与 `internal/<svc>` 的运行时 `Config` / `Server`。** `cmd/` 永远保持极薄：只负责 CLI/配置文件解析、归一化（`Complete`）、校验（`Validate`）以及翻译为 `*internal/<svc>.Config`（禁止在 `options` 包内复制重复的 `RuntimeConfig`，也不要把复杂的 `Config`/`Server` 并发启停编排塞进 `cmd/`）；真正的 `Config → Complete() CompletedConfig → New()`（通过私有内嵌 `*completedConfig` 做编译期防线）与 `Server.Run(ctx)` 全部放在 `internal/<svc>/`，零 `cobra`/`pflag` 依赖且便于直接单测与复用。
 - **保持 `cmd/<svc>/app/server.go` 极简。** `run(opts)` 只做 3 步串联：`opts.Config()` → `cfg.Complete().New()` → `srv.Run(ctx)`。
 - **使用 `RunE` 而非在子命令内部直接 `os.Exit`。** 通过类型化的 `ExitError` 向上传递特定退出码（如探针不健康返回 `2`），统一在 `main.go` 转换为进程退出码，确保每个子命令可直接单元测试。

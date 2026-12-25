@@ -19,10 +19,10 @@ import (
 
 // NodeOptions holds node identity, storage root, and preflight flags for ylet.
 type NodeOptions struct {
-	NodeID            string
-	AdvertiseEndpoint string
-	DataDir           string
-	SkipPreflight     bool
+	NodeID            string `mapstructure:"node_id"`
+	AdvertiseEndpoint string `mapstructure:"advertise_endpoint"`
+	DataDir           string `mapstructure:"data_dir"`
+	SkipPreflight     bool   `mapstructure:"skip_preflight"`
 }
 
 // NewNodeOptions returns NodeOptions populated with host defaults.
@@ -60,7 +60,7 @@ func (o *NodeOptions) Validate() error {
 
 // ClusterOptions holds control-plane registration flags for ylet.
 type ClusterOptions struct {
-	MasterEndpoint string
+	MasterEndpoint string `mapstructure:"master_endpoint"`
 }
 
 // NewClusterOptions returns ClusterOptions with defaults.
@@ -86,9 +86,9 @@ func (o *ClusterOptions) Validate() error {
 
 // RuntimeOptions holds containerd and Rust yl-shim runtime integration flags.
 type RuntimeOptions struct {
-	ContainerdSocket string
-	ShimBinary       string
-	ShimExtSocket    string
+	ContainerdSocket string `mapstructure:"containerd_socket"`
+	ShimBinary       string `mapstructure:"shim_binary"`
+	ShimExtSocket    string `mapstructure:"shim_ext_socket"`
 }
 
 // NewRuntimeOptions returns RuntimeOptions populated with runtime defaults.
@@ -128,10 +128,10 @@ func (o *RuntimeOptions) Validate() error {
 
 // ServerOptions aggregates subsystem option structs for the Go ylet daemon.
 type ServerOptions struct {
-	Node    *NodeOptions
-	GRPC    *pkgoptions.GRPCOptions
-	Cluster *ClusterOptions
-	Runtime *RuntimeOptions
+	Node    *NodeOptions            `mapstructure:"node"`
+	GRPC    *pkgoptions.GRPCOptions `mapstructure:"grpc"`
+	Cluster *ClusterOptions         `mapstructure:"cluster"`
+	Runtime *RuntimeOptions         `mapstructure:"runtime"`
 }
 
 var (

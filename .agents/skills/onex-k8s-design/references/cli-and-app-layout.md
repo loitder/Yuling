@@ -13,7 +13,8 @@
 ```text
 pkg/
 ├── app/
-│   ├── app.go         # App 封装、函数式 Option、信号感知 Run/RunContext、--version、分组帮助渲染
+│   ├── app.go         # App 封装、函数式 Option、信号感知 Run/RunContext、-c/--config、--version、分组帮助渲染
+│   ├── config.go      # 【全仓库唯一 import viper】隔离 viper.New() 加载 YAML/Env + UnmarshalExact + CLI 显式 Flag 回放
 │   └── options.go     # OptionsCompleter、OptionsValidator、FlagSetOptions、NamedFlagSetOptions、NamedFlagSets
 └── options/           # 跨二进制复用的通用子系统 Options（按基础设施能力拆文件）
     ├── http_options.go  # HTTPOptions{Addr, ReadHeaderTimeout, ShutdownTimeout} + AddFlags/Complete/Validate
@@ -179,12 +180,13 @@ func run(opts *options.ServerOptions) app.RunFunc {
 
 ### 守护进程启动生命周期
 
-1. Cobra 解析命令行参数（由 `NamedFlagSets` 按子系统分组渲染与绑定）。
-2. 若传入 `--version`，直接打印 `version.Get().String(name)` 并以 `0` 退出，**不触发**后续校验与服务启动。
-3. 若实现了 `OptionsCompleter`，执行 `Complete()`（去空白、填充推导默认值、规范化路径）。
-4. 若实现了 `OptionsValidator`，执行 `Validate()`（用 `errors.Join` 聚合全部校验错误）。
-5. 执行 `RunFunc(ctx)`，其中 `ctx` 由 `signal.NotifyContext(..., os.Interrupt, syscall.SIGTERM)` 驱动。
-6. 在 `RunFunc` 内按序完成：`opts.Config()` → `cfg.Complete().New()` → `srv.Run(ctx)`。
+1. Cobra 解析命令行参数（由 `NamedFlagSets` 按子系统分组渲染与绑定，Global 组内置 `-c/--config`、`--version`、`-h/--help`）。
+2. 若传入 `--version`，直接打印 `version.Get().String(name)` 并以 `0` 退出，**不触发**配置加载、校验与服务启动。
+3. 若启用了配置加载（默认开启，可用 `app.WithNoConfig()` 关闭），`pkg/app/config.go` 创建隔离的 `viper.New()` 按 **`NewServerOptions() 默认值 < YAML 文件 (-c) < 环境变量 (<PREFIX>_*) < CLI 显式 Flag`** 合并至 `ServerOptions`（通过反射扫描 `mapstructure` tag 解决 `AutomaticEnv` 漏绑，通过 `UnmarshalExact` 拒绝拼错字段）。
+4. 若实现了 `OptionsCompleter`，执行 `Complete()`（去空白、填充推导默认值、规范化路径）。
+5. 若实现了 `OptionsValidator`，执行 `Validate()`（用 `errors.Join` 聚合全部校验错误）。
+6. 执行 `RunFunc(ctx)`，其中 `ctx` 由 `signal.NotifyContext(..., os.Interrupt, syscall.SIGTERM)` 驱动。
+7. 在 `RunFunc` 内按序完成：`opts.Config()` → `cfg.Complete().New()` → `srv.Run(ctx)`。
 
 ### 为什么坚持这套四层拆分？
 

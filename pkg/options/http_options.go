@@ -20,11 +20,11 @@ const (
 	DefaultHTTPShutdownTimeout   = 5 * time.Second
 )
 
-// HTTPOptions holds CLI flags for an HTTP server subsystem.
+// HTTPOptions holds CLI flags and YAML/env bindings for an HTTP server subsystem.
 type HTTPOptions struct {
-	Addr              string
-	ReadHeaderTimeout time.Duration
-	ShutdownTimeout   time.Duration
+	Addr              string        `mapstructure:"addr"`
+	ReadHeaderTimeout time.Duration `mapstructure:"read_header_timeout"`
+	ShutdownTimeout   time.Duration `mapstructure:"shutdown_timeout"`
 
 	listenUsage string
 }

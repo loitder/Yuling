@@ -18,8 +18,8 @@ import (
 
 // LeaseOptions configures compute node heartbeat cadence and lease expiration.
 type LeaseOptions struct {
-	HeartbeatInterval time.Duration
-	NodeLeaseTTL      time.Duration
+	HeartbeatInterval time.Duration `mapstructure:"heartbeat_interval"`
+	NodeLeaseTTL      time.Duration `mapstructure:"node_lease_ttl"`
 }
 
 // NewLeaseOptions returns LeaseOptions populated with cluster defaults.
@@ -53,9 +53,9 @@ func (o *LeaseOptions) Validate() error {
 
 // ServerOptions aggregates subsystem option structs for the yl-master daemon.
 type ServerOptions struct {
-	HTTP        *pkgoptions.HTTPOptions
-	ClusterGRPC *pkgoptions.GRPCOptions
-	Lease       *LeaseOptions
+	HTTP        *pkgoptions.HTTPOptions `mapstructure:"http"`
+	ClusterGRPC *pkgoptions.GRPCOptions `mapstructure:"cluster_grpc"`
+	Lease       *LeaseOptions           `mapstructure:"lease"`
 }
 
 var (

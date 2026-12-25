@@ -36,12 +36,15 @@ type App struct {
 	options     any
 
 	noVersion bool
+	noConfig  bool
+	envPrefix string
 	silence   bool
 	signals   []os.Signal
 	out       io.Writer
 	errOut    io.Writer
 
 	showVersion bool
+	configFile  string
 }
 
 // WithDescription sets the long description shown in help output.
@@ -95,6 +98,21 @@ func WithNoVersion() Option {
 	}
 }
 
+// WithNoConfig disables the built-in -c/--config YAML loader and env bindings.
+func WithNoConfig() Option {
+	return func(a *App) {
+		a.noConfig = true
+	}
+}
+
+// WithEnvPrefix overrides the environment variable prefix used by the config
+// loader (defaults to the uppercased binary name, e.g. "yl-master" -> "YL_MASTER").
+func WithEnvPrefix(prefix string) Option {
+	return func(a *App) {
+		a.envPrefix = normalizeEnvPrefix(prefix)
+	}
+}
+
 // WithSilence suppresses auxiliary startup output.
 func WithSilence() Option {
 	return func(a *App) {
@@ -129,6 +147,7 @@ func NewApp(name, shortDesc string, opts ...Option) *App {
 		shortDesc:   shortDesc,
 		description: shortDesc,
 		args:        cobra.NoArgs,
+		envPrefix:   normalizeEnvPrefix(name),
 		signals:     []os.Signal{os.Interrupt, syscall.SIGTERM},
 		out:         os.Stdout,
 		errOut:      os.Stderr,
@@ -197,6 +216,9 @@ func (a *App) buildCommand() {
 
 	if hasNamedSections {
 		globalFS := namedFlagSets.FlagSet("global")
+		if !a.noConfig {
+			globalFS.StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
+		}
 		if !a.noVersion {
 			globalFS.BoolVar(&a.showVersion, "version", false, "Print version information and quit")
 		}
@@ -204,8 +226,13 @@ func (a *App) buildCommand() {
 		cmd.Flags().AddFlagSet(globalFS)
 
 		setSectionedUsageAndHelp(cmd, namedFlagSets)
-	} else if !a.noVersion {
-		cmd.Flags().BoolVar(&a.showVersion, "version", false, "Print version information and quit")
+	} else {
+		if !a.noConfig {
+			cmd.Flags().StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
+		}
+		if !a.noVersion {
+			cmd.Flags().BoolVar(&a.showVersion, "version", false, "Print version information and quit")
+		}
 	}
 
 	a.cmd = cmd
@@ -218,6 +245,9 @@ func (a *App) runCommand(cmd *cobra.Command, _ []string) error {
 	}
 
 	if a.options != nil {
+		if err := a.loadConfig(cmd); err != nil {
+			return fmt.Errorf("load config: %w", err)
+		}
 		if completer, ok := a.options.(OptionsCompleter); ok {
 			if err := completer.Complete(); err != nil {
 				return fmt.Errorf("complete options: %w", err)

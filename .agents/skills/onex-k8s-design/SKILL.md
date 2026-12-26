@@ -113,31 +113,16 @@ go mod tidy                # 依赖有变动时执行
 
 ## 8. 测试实践（宁缺毋滥，严禁水测试）
 
-### 8.1 价值准入门槛（只测真正会出 Bug 的地方）
+完整的前沿 Go 1.24–1.26、Google、Kubernetes 与 `onex` 测试方法论与代码模板见 [references/testing-practices.md](./references/testing-practices.md)，核心红线如下：
 
-**只写以下 4 类高价值测试：**
-1. **状态机、并发与生命周期不变量**：租约过期、断联重注册、连接池 IP 漂移替换与关闭、并发锁、优雅停机与资源清理。
-2. **非平凡解析、协议编解码与安全边界**：帧长度防 OOM、ID 防路径穿越、配置合并优先级（`Defaults < YAML < Env < CLI`）与 `UnmarshalExact` 拦截。
-3. **真实 Bug 回归测试**：修 Bug 前先写复现用例锁死根因。
-4. **少量真实跨进程/跨层集成测试**：真实 UDS gRPC/`ttrpc` 往返或端到端冒烟，而不是给每一层薄包装各 mock 一遍。
-
-**严禁写以下 4 类低价值“水测试”：**
-1. **严禁测试第三方库本身**：不测 `pflag`/`cobra`/`clap` 能否 parse 参数、不测 `--help` 文案或 `version` 输出字符串。
-2. **严禁测试“构造 Fake → 透传 → 断言 Fake 原样返回”的零逻辑封装**：薄 HTTP handler 转发、薄 RPC client wrapper、纯 DTO 字段搬运不写单元测试。
-3. **严禁测试常量、简单 getter、占位路由（如 501）或显而易见的单行判空**。
-4. **不要追求“每个包都有 `*_test.go`”**：薄 `cmd/`、纯选项结构体 `pkg/options`、薄客户端包装允许直接无单测，由集成测试/冒烟覆盖即可。
-
-### 8.2 编写高质量测试的技法
-
-- **多分支逻辑优先使用表驱动测试（Table-Driven Tests）**，配合 `t.Run(tc.name, ...)` 隔离用例。
-- **对外 API 优先采用黑盒测试包（`package foo_test`），** 从真实调用者视角验证导出设计与易用性。
-- **测试辅助函数务必标记 `t.Helper()`，** 资源清理统一注册到 `t.Cleanup(...)`，保证失败行号精准指向调用处。
-- **优先用 `httptest.NewServer`、`t.TempDir()` 与轻量手写 Fake 结构体覆盖真实协议边界，** 避免为了简单接口引入笨重的 Mock 框架。
-- **始终开启 `-race` 运行测试，** 所有并发代码必须零竞态通过 `go test -race ./...`。
+- **只写 4 类高价值测试**：① 状态机 / 并发 / 生命周期不变量（租约、重连、连接池驱逐、锁与停机）；② 非平凡解析、协议编解码与安全边界（帧防 OOM、ID 防注入、配置优先级与 `UnmarshalExact`）；③ 真实 Bug 回归测试；④ 少量真实跨层契约集成测试（真实 UDS gRPC/`ttrpc`、`httptest`）。
+- **严禁写 4 类水测试**：① 测第三方库本身（`pflag`/`cobra`/`clap` 解析、`--help` 文案、`version` 字符串）；② “构造 Fake → 透传 → 断言 Fake 原样返回”的薄封装 / DTO 搬运；③ 常量、简单 getter、501 占位路由或显而易见的单行判空；④ 为了“每包必有 `*_test.go`”硬凑单测（薄 `cmd/`、`pkg/options`、薄 client wrapper 允许无单测）。
+- **拥抱 Go 1.24–1.26 标准库测试范式**：优先用原生 `testing` + 高保真内存 Fake + 真实本地传输层；并发/超时/租约测试优先用 **`testing/synctest`（`synctest.Test`）** 消灭 `time.Sleep`；上下文用 **`t.Context()`**；基准测试用 **`b.Loop()`**；解析器与协议边界配 **`testing.F` Fuzz**；始终开启 **`go test -race ./...`** 验收。
 
 ## 9. 延伸参考
 
 按需阅读以下参考文档：
-- [references/config-architecture.md](./references/config-architecture.md)：配置四层架构、三端 1:1 点分命名规范、`pkg/app/config.go` 隔离 Viper 实现、动静配置分离、必配门禁测试与新增配置 Checklist。
+- [references/config-architecture.md](./references/config-architecture.md)：配置四层架构、三端 1:1 点分命名规范、`pkg/app/config.go` 隔离 Viper 实现、动静配置分离与新增配置 Checklist。
 - [references/cli-and-app-layout.md](./references/cli-and-app-layout.md)：`onex`/`kubectl` 风格守护进程（`pkg/app` + `NamedFlagSets`）与模块化 CLI（`Options`/`Complete`/`Validate`/`Run`、`IOStreams`、`ExitError`、`Factory`）完整模板。
+- [references/testing-practices.md](./references/testing-practices.md)：前沿 Go 1.24–1.26（`testing/synctest`、`t.Context()`、`b.Loop()`、`testing.F`）、Google、Kubernetes 与 `onex` 高信号测试方法论、替身选型树与反水测试清单。
 - [references/concurrency-and-errors.md](./references/concurrency-and-errors.md)：优雅停机、Goroutine 生命周期管理、HTTP/UDS 客户端加固与错误分级设计模式。

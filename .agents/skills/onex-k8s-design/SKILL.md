@@ -70,7 +70,7 @@ go mod tidy                # 依赖有变动时执行
 
 - **通用子选项放 `pkg/options/`，遵循 `onex` 点分 Flag 命名，绝不平铺。** HTTP、gRPC、Redis、TLS、Metrics 等可跨二进制复用的配置各自独立成 struct（带 `AddFlags(*pflag.FlagSet)`、`Complete()`、`Validate()` 与 `mapstructure:"..."` tag，支持 `WithHTTPPrefix` / `WithGRPCPrefix`）；命令行 Flag、YAML 路径与环境变量名三端 1:1 对齐（`kebab-case`，如 `--http.addr` ↔ `http.addr` ↔ `YL_MASTER_HTTP_ADDR`）。
 - **YAML / 环境变量配置加载统一收敛在 `pkg/app/config.go`（零全局 `viper` 单例、零手搓反射）。** 全仓库只有 `pkg/app/config.go` 引入 `viper`（每次执行独立创建 `viper.New()`），`pkg/options`、`cmd/*/app/options` 与 `internal/*` 均保持零 `viper` 依赖；借助点分 Flag 与 YAML 1:1 对齐，跳过 `config`/`help`/`version` 保留 Flag 后直接通过 `v.BindPFlag` + `v.UnmarshalExact` 原生实现严格优先级 **`默认值 < YAML (-c) < 环境变量 (<PREFIX>_*) < CLI 显式 Flag`** 与拼错字段快速失败。
-- **每个守护进程须维护 `configs/<svc>.yaml` 并配防漂移单测。** 在 `cmd/<svc>/app/server_test.go` 中直接加载真实 YAML 模板验证 `loadConfig → Complete → Validate` 全链路；若需运行期热更（配额/策略），与启动期静态配置物理分离。
+- **每个守护进程须维护 `configs/<svc>.yaml` 示例模板。** 模板字段与 `ServerOptions` 的 `mapstructure` tag 保持同步；若需运行期热更（配额/策略），与启动期静态配置物理分离。
 - **严格区分 `cmd/<svc>/app/options` 与 `internal/<svc>` 的运行时 `Config` / `Server`。** `cmd/` 永远保持极薄：只负责 CLI/配置文件解析、归一化（`Complete`）、校验（`Validate`）以及翻译为 `*internal/<svc>.Config`（禁止在 `options` 包内复制重复的 `RuntimeConfig`，也不要把复杂的 `Config`/`Server` 并发启停编排塞进 `cmd/`）；真正的 `Config → Complete() CompletedConfig → New()`（通过私有内嵌 `*completedConfig` 做编译期防线）与 `Server.Run(ctx)` 全部放在 `internal/<svc>/`，零 `cobra`/`pflag` 依赖且便于直接单测与复用。
 - **保持 `cmd/<svc>/app/server.go` 极简。** `run(opts)` 只做 3 步串联：`opts.Config()` → `cfg.Complete().New()` → `srv.Run(ctx)`。
 - **使用 `RunE` 而非在子命令内部直接 `os.Exit`。** 通过类型化的 `ExitError` 向上传递特定退出码（如探针不健康返回 `2`），统一在 `main.go` 转换为进程退出码，确保每个子命令可直接单元测试。
@@ -111,7 +111,23 @@ go mod tidy                # 依赖有变动时执行
   - `http.Client` 必须显式设置 `Timeout`（或结合单次请求 `context.WithTimeout`），生产代码禁止使用 `http.DefaultClient`。
   - 始终 `defer resp.Body.Close()`，并用 `io.LimitReader(resp.Body, maxBytes)` 限制响应体读取上限。
 
-## 8. 测试实践
+## 8. 测试实践（宁缺毋滥，严禁水测试）
+
+### 8.1 价值准入门槛（只测真正会出 Bug 的地方）
+
+**只写以下 4 类高价值测试：**
+1. **状态机、并发与生命周期不变量**：租约过期、断联重注册、连接池 IP 漂移替换与关闭、并发锁、优雅停机与资源清理。
+2. **非平凡解析、协议编解码与安全边界**：帧长度防 OOM、ID 防路径穿越、配置合并优先级（`Defaults < YAML < Env < CLI`）与 `UnmarshalExact` 拦截。
+3. **真实 Bug 回归测试**：修 Bug 前先写复现用例锁死根因。
+4. **少量真实跨进程/跨层集成测试**：真实 UDS gRPC/`ttrpc` 往返或端到端冒烟，而不是给每一层薄包装各 mock 一遍。
+
+**严禁写以下 4 类低价值“水测试”：**
+1. **严禁测试第三方库本身**：不测 `pflag`/`cobra`/`clap` 能否 parse 参数、不测 `--help` 文案或 `version` 输出字符串。
+2. **严禁测试“构造 Fake → 透传 → 断言 Fake 原样返回”的零逻辑封装**：薄 HTTP handler 转发、薄 RPC client wrapper、纯 DTO 字段搬运不写单元测试。
+3. **严禁测试常量、简单 getter、占位路由（如 501）或显而易见的单行判空**。
+4. **不要追求“每个包都有 `*_test.go`”**：薄 `cmd/`、纯选项结构体 `pkg/options`、薄客户端包装允许直接无单测，由集成测试/冒烟覆盖即可。
+
+### 8.2 编写高质量测试的技法
 
 - **多分支逻辑优先使用表驱动测试（Table-Driven Tests）**，配合 `t.Run(tc.name, ...)` 隔离用例。
 - **对外 API 优先采用黑盒测试包（`package foo_test`），** 从真实调用者视角验证导出设计与易用性。

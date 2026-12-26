@@ -130,26 +130,18 @@ func (a *App) loadConfig(cmd *cobra.Command) error {
 
 ---
 
-## 6. 必须配套的测试门禁
+## 6. 测试门禁（只测框架机制，不刷重复样板）
 
-1. **框架层门禁（`pkg/app/config_test.go`）**——修改 `pkg/app/config.go` 时必须保证 6 类用例全绿：
-   - 无配置/无 Env 时完整保留构造函数默认值；
-   - `-c file.yaml` 正确覆盖字符串、`time.Duration`、`bool` 等字段；
-   - 无 YAML 文件时环境变量依然生效，有 YAML 时环境变量覆盖 YAML；
-   - 命令行显式 `--section.field` 覆盖 YAML 与 Env，且未传入的字段仍保留 YAML 值；
-   - YAML 中存在拼错/未知 key 时，`UnmarshalExact` 立即返回含错误 key 名的错误；
-   - 显式 `-c /not/exist.yaml` 时返回清晰的文件读取错误。
-2. **服务层防漂移门禁（`cmd/<svc>/app/server_test.go`）**：
-   - 每个守护进程必须在测试中直接加载仓库内真实的 `configs/<svc>.yaml`（配合一个 CLI 显式覆写参数）跑通 `RunContext`，验证 `loadConfig → Complete → Validate` 全流程通过，从根源杜绝 `configs/*.yaml` 示例模板与代码字段漂移。
+- **集中守住框架层（`pkg/app/config_test.go`）**：修改 `pkg/app/config.go` 时必须保证 6 类核心行为用例全绿（构造默认值保留、YAML 覆盖、无 YAML 纯 Env 及 Env 覆盖 YAML、CLI 显式 Flag 覆盖且保留其余 YAML 值、`UnmarshalExact` 拒绝拼错 key、缺失 `-c` 文件报错）。
+- **不要求为每个 `pkg/options` 或 `cmd/<svc>` 重复写 Flag 解析单测**：选项结构体本身只做声明与简单判空，不写测试 `pflag` 的水测试；仅在某选项含非平凡交叉校验规则（如复杂依赖约束或解析器）时才补充针对性用例。
 
 ---
 
 ## 7. 新增配置项 / 新建守护进程 Checklist
 
-为新服务或现有服务新增配置项时，按顺序核对以下 5 步：
+为新服务或现有服务新增配置项时，按顺序核对以下 4 步：
 
 - [ ] **判断是否跨服务复用**：若属于 HTTP / gRPC / Redis / DB / TLS / Metrics 等通用能力，放入 `pkg/options/` 并支持 `With<Name>Prefix`；否则在 `cmd/<svc>/app/options/options.go` 中归入对应子选项 struct（禁止平铺）。
 - [ ] **三端命名对齐**：确认 `AddFlags` 的 `--<section>.<field>`、`mapstructure:"<field>"`（及外层 `mapstructure:"<section>"`）与 `configs/<svc>.yaml` 路径 100% 一致（全部使用 `kebab-case`）。
 - [ ] **补全校验与翻译**：在子选项实现 `Complete()` / `Validate()`（聚合错误用 `errors.Join`），并在 `ServerOptions.Config()` 中显式映射到 `internal/<svc>.Config`。
-- [ ] **同步配置示例**：更新 `configs/<svc>.yaml`（含注释说明 CLI Flag 与环境变量前缀示例）。
-- [ ] **补齐防漂移测试**：在 `cmd/<svc>/app/server_test.go` 中校验真实 YAML 加载、CLI 覆写与边界错误，并执行 `go test -race ./...`。
+- [ ] **同步配置示例**：更新 `configs/<svc>.yaml`（含注释说明 CLI Flag 与环境变量前缀示例），并执行 `go test -race ./...`。

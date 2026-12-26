@@ -1,6 +1,6 @@
 use std::io::Cursor;
 use yl_proto::{
-    AgentErrorCode, CpuArch, FrameError, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
+    AgentErrorCode, FrameError, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
     MAX_EVENT_FRAME_BYTES, OutputStream, SandboxId, read_frame, write_frame,
 };
 
@@ -130,10 +130,4 @@ fn oversized_or_zero_length_frame_rejected_before_payload_read() {
             limit: 1024
         }
     ));
-}
-
-#[test]
-fn current_cpu_arch_is_detected() {
-    let arch = CpuArch::current().expect("supported developer/CI CPU architecture");
-    assert!(matches!(arch.as_str(), "aarch64" | "x86_64"));
 }

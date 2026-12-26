@@ -189,13 +189,6 @@ fn open_daily_appender(log_dir: &Path, prefix: &str) -> Result<RollingFileAppend
 #[cfg(test)]
 mod tests {
     use super::*;
-    use clap::CommandFactory;
-    use yl_shim::config::{DEFAULT_DATA_DIR, DEFAULT_SHIM_EXT_SOCKET};
-
-    #[test]
-    fn clap_definition_is_valid() {
-        Cli::command().debug_assert();
-    }
 
     #[test]
     fn detects_operator_vs_containerd_shim_invocations() {
@@ -220,50 +213,5 @@ mod tests {
         assert!(!is_operator_invocation(&[
             "containerd-shim-yuling-v2".to_owned(),
         ]));
-    }
-
-    #[test]
-    fn parses_doctor_and_serve_ext_flags() {
-        let cli = Cli::try_parse_from(["containerd-shim-yuling-v2", "doctor", "--json"])
-            .expect("parse doctor");
-        assert_eq!(cli.log_mode(), LogMode::Cli);
-        match cli.command {
-            Command::Doctor(cmd) => {
-                assert_eq!(cmd.storage.data_dir, PathBuf::from(DEFAULT_DATA_DIR));
-                assert!(cmd.json);
-            }
-            _ => panic!("expected doctor command"),
-        }
-
-        let serve = Cli::try_parse_from([
-            "containerd-shim-yuling-v2",
-            "serve-ext",
-            "--data-dir",
-            "/tmp/yuling-data",
-            "--listen-unix",
-            "/tmp/yl-shim.sock",
-            "--skip-preflight",
-        ])
-        .expect("parse serve-ext");
-        assert_eq!(serve.log_mode(), LogMode::Daemon);
-        match serve.command {
-            Command::ServeExt(cmd) => {
-                assert_eq!(cmd.storage.data_dir, PathBuf::from("/tmp/yuling-data"));
-                assert_eq!(cmd.listen_unix, PathBuf::from("/tmp/yl-shim.sock"));
-                assert!(cmd.skip_preflight);
-            }
-            _ => panic!("expected serve-ext command"),
-        }
-
-        let defaults = Cli::try_parse_from(["containerd-shim-yuling-v2", "serve-ext"])
-            .expect("parse serve-ext defaults");
-        match defaults.command {
-            Command::ServeExt(cmd) => {
-                assert_eq!(cmd.storage.data_dir, PathBuf::from(DEFAULT_DATA_DIR));
-                assert_eq!(cmd.listen_unix, PathBuf::from(DEFAULT_SHIM_EXT_SOCKET));
-                assert!(!cmd.skip_preflight);
-            }
-            _ => panic!("expected serve-ext command"),
-        }
     }
 }

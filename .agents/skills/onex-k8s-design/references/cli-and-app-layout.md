@@ -58,15 +58,15 @@ type NamedFlagSetOptions interface {
 
 #### 第 1 层：`pkg/options/` 通用子系统选项（可跨服务复用）
 
-每个基础设施子系统独立一个 struct，实现 `app.FlagSetOptions` 与 `app.OptionsCompleter`；对于单进程可能存在多个同类端口的场景（如北向 gRPC + 内部 Cluster gRPC），通过 `WithFlagPrefix("grpc-")` 区分 Flag 名称，避免重复定义结构体：
+每个基础设施子系统独立一个 struct，实现 `app.FlagSetOptions` 与 `app.OptionsCompleter`；字段统一打 `kebab-case` 的 `mapstructure` tag，并通过 `WithGRPCPrefix("cluster-grpc")` / `WithHTTPPrefix(...)` 支持单进程多同类端口场景，避免重复定义结构体（详细命名与加载规范见 [config-architecture.md](./config-architecture.md)）：
 
 ```go
 // pkg/options/grpc_options.go
 type GRPCOptions struct {
-	Endpoint        string
-	ShutdownTimeout time.Duration
+	Endpoint        string        `mapstructure:"endpoint"`
+	ShutdownTimeout time.Duration `mapstructure:"shutdown-timeout"`
 
-	flagPrefix  string
+	prefix      string
 	listenUsage string
 }
 
@@ -78,15 +78,15 @@ var (
 
 #### 第 2 层：`cmd/<service>/app/options/options.go` 分类组合（严禁平铺、严禁定义 Config）
 
-- 将本服务专属参数按子域拆成小结构体（如 `LeaseOptions`、`NodeOptions`、`RuntimeOptions`），与 `pkg/options` 组合进 `ServerOptions`。
+- 将本服务专属参数按子域拆成小结构体（如 `LeaseOptions`、`NodeOptions`、`RuntimeOptions`），与 `pkg/options` 组合进 `ServerOptions`，外层字段的 `mapstructure` tag 与子选项的点分前缀 1:1 保持一致。
 - `Flags()` 将各子 Options 挂载到对应的 `NamedFlagSet`；`Complete()` 与 `Validate()` 只需 `errors.Join(...)` 逐个委托给子 Options。
-- `Config() (*<svc>.Config, error)` 将原始 CLI 输入翻译为 `internal/<svc>.Config`（**严禁**在 `options` 包内再定义一个与 `ServerOptions` 字段 1:1 重复的 `RuntimeConfig`）。
+- `Config() (*<svc>.Config, error)` 将原始 CLI/YAML 输入翻译为 `internal/<svc>.Config`（**严禁**在 `options` 包内再定义一个与 `ServerOptions` 字段 1:1 重复的 `RuntimeConfig`）。
 
 ```go
 type ServerOptions struct {
-	HTTP        *pkgoptions.HTTPOptions
-	ClusterGRPC *pkgoptions.GRPCOptions
-	Lease       *LeaseOptions
+	HTTP        *pkgoptions.HTTPOptions `mapstructure:"http"`
+	ClusterGRPC *pkgoptions.GRPCOptions `mapstructure:"cluster-grpc"`
+	Lease       *LeaseOptions           `mapstructure:"lease"`
 }
 
 func (o *ServerOptions) Flags() app.NamedFlagSets {

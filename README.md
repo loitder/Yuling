@@ -73,6 +73,7 @@ Yuling/
 ### 2. 本地双栈检查与双架构交叉编译
 
 ```bash
+make setup-hooks    # 配置本地 Git core.hooksPath=.githooks（启用提交规范与 AI 归属校验）
 make proto          # 执行 buf lint 并从 api/proto 重新生成 Go Protobuf/gRPC/ttrpc 桩代码
 make check          # 运行 proto-check + Go (gofmt/vet/test -race) + Rust (fmt/clippy 三目标/test) 全量检查
 make build          # 交叉编译 ARM64 Linux 全套产物 (yl-master, ylet, ylctl, containerd-shim-yuling-v2, yl-agent)

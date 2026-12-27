@@ -1,0 +1,104 @@
+#!/bin/sh
+# Validate commit messages against Yuling's Conventional Commits & AI attribution rules.
+# See .agents/skills/git-conventions/SKILL.md for the full specification.
+
+set -eu
+
+MSG_FILE="${1:-}"
+if [ -z "$MSG_FILE" ] || [ ! -f "$MSG_FILE" ]; then
+    echo "commit-msg hook: missing commit message file" >&2
+    exit 1
+fi
+
+# Strip git verbose scissor section and comment lines.
+CLEAN_MSG="$(awk '
+    /^# ------------------------ >8 ------------------------$/ { exit }
+    /^#/ { next }
+    { print }
+' "$MSG_FILE")"
+
+# Allow empty message so git itself handles aborting cleanly.
+if [ -z "$(printf '%s' "$CLEAN_MSG" | tr -d '[:space:]')" ]; then
+    exit 0
+fi
+
+HEADER="$(printf '%s\n' "$CLEAN_MSG" | sed -n '1p')"
+SECOND_LINE="$(printf '%s\n' "$CLEAN_MSG" | sed -n '2p')"
+
+# Allow git-generated merge, revert, and autosquash headers.
+case "$HEADER" in
+    "Merge "*|"Revert \""*|"fixup! "*|"squash! "*|"amend! "*)
+        exit 0
+        ;;
+esac
+
+FAIL=0
+fail() {
+    echo "commit-msg: $1" >&2
+    FAIL=1
+}
+
+# 1. Conventional Commits header syntax: <type>(<optional-scope>)!: <subject>
+if ! printf '%s\n' "$HEADER" | grep -Eq '^(feat|fix|refactor|perf|test|docs|build|ci|chore|revert)(\([a-z0-9][a-z0-9._/-]*\))?!?: [^[:space:]].*$'; then
+    fail "header must match '<type>(<scope>): <subject>' (allowed types: feat|fix|refactor|perf|test|docs|build|ci|chore|revert)"
+fi
+
+# 2. Header length <= 72 characters.
+HEADER_LEN=${#HEADER}
+if [ "$HEADER_LEN" -gt 72 ]; then
+    fail "header is ${HEADER_LEN} chars (max 72); move extra details into the commit body"
+fi
+
+# 3. Subject style: no leading ASCII uppercase and no trailing period.
+SUBJECT="${HEADER#*: }"
+if [ "$SUBJECT" != "$HEADER" ]; then
+    case "$SUBJECT" in
+        [A-Z]*)
+            fail "subject should start with a lowercase imperative verb (got: '$SUBJECT')"
+            ;;
+    esac
+    case "$SUBJECT" in
+        *.)
+            fail "subject must not end with a trailing period '.'"
+            ;;
+    esac
+fi
+
+# 4. Blank line required between header and body/footer.
+if [ -n "$SECOND_LINE" ]; then
+    fail "second line must be blank to separate header from body/footer"
+fi
+
+# 5. Reject AI agents injected into Co-authored-by (reserve Co-authored-by for humans).
+if printf '%s\n' "$CLEAN_MSG" | grep -Eiq '^Co-authored-by:[[:space:]]*.*(claude|anthropic|gemini|antigravity|openai|chatgpt|codex|copilot|cursor|windsurf|aider|devin|noreply@anthropic\.com|noreply@openai\.com|noreply@google\.com)'; then
+    fail "do not use 'Co-authored-by:' for AI agents; use 'Assisted-by: <Tool> (<Model>)' instead"
+fi
+
+# 6. Validate Assisted-by trailer spelling and non-empty value if present.
+if printf '%s\n' "$CLEAN_MSG" | grep -Eiq '^[[:space:]]*assisted-by:'; then
+    BAD_ASSISTED="$(printf '%s\n' "$CLEAN_MSG" | awk '
+        tolower($0) ~ /^[[:space:]]*assisted-by:/ {
+            if ($0 !~ /^Assisted-by: [^[:space:]].*$/) {
+                print $0
+            }
+        }
+    ')"
+    if [ -n "$BAD_ASSISTED" ]; then
+        fail "invalid Assisted-by trailer (expected exact format 'Assisted-by: <Tool> (<Model>)'): $BAD_ASSISTED"
+    fi
+fi
+
+if [ "$FAIL" -ne 0 ]; then
+    cat >&2 <<'EOF'
+
+Expected format:
+  <type>(<optional-scope>): <imperative subject <= 72 chars>
+
+  Optional body explaining why the change was made.
+
+  Assisted-by: Antigravity (Gemini)   # include when AI assisted; omit for human-only commits
+
+See .agents/skills/git-conventions/SKILL.md for details.
+EOF
+    exit 1
+fi

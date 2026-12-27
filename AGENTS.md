@@ -8,6 +8,7 @@ Keep this file minimal as a routing index. Detailed rules live in skills and `do
 - **Rust (`crates/`, `Cargo.toml`)**: MUST follow `rust-best-practices`.
 - **Protobuf (`api/proto/`)**: Read [docs/api-design.md](docs/api-design.md); never hand-edit `api/gen/go/`, regenerate via `make proto`.
 - **Architecture & Milestones (`M1–M5`)**: Read [docs/architecture.md](docs/architecture.md).
+- **Git Commits & AI Attribution**: MUST read [.agents/skills/git-conventions/SKILL.md](.agents/skills/git-conventions/SKILL.md) before committing (Conventional Commits ≤ 72 chars; human Author only; use `Assisted-by: <Tool> (<Model>)` and never AI `Co-authored-by:`).
 
 ## Core Invariants
 

@@ -26,10 +26,11 @@ DATA_DIR      ?= /var/lib/yuling
 ZIGBUILD := uv tool run --from cargo-zigbuild==0.23.4 --with ziglang==0.15.2 cargo-zigbuild zigbuild
 GO_LDFLAGS := -s -w
 
-.PHONY: help tools-proto proto proto-check check check-go check-rust build build-aarch64 build-x86_64 build-all lima-up lima-install lima-doctor lima-smoke lima-down
+.PHONY: help setup-hooks tools-proto proto proto-check check check-go check-rust build build-aarch64 build-x86_64 build-all lima-up lima-install lima-doctor lima-smoke lima-down
 
 help:
 	@echo "Yuling Go + Rust development targets:"
+	@echo "  make setup-hooks   Configure Git core.hooksPath to .githooks"
 	@echo "  make proto         Lint api/proto and regenerate Go Protobuf/gRPC stubs via buf"
 	@echo "  make proto-check   Verify api/proto lint rules and generated Go code freshness"
 	@echo "  make check         Run proto-check + Go (gofmt/vet/test -race) + Rust (fmt/clippy 3-target/test)"
@@ -41,6 +42,10 @@ help:
 	@echo "  make lima-doctor   Run Rust containerd-shim-yuling-v2 doctor inside $(LIMA_INSTANCE)"
 	@echo "  make lima-smoke    Run full Go -> containerd / Rust yl-shim integration smoke test inside $(LIMA_INSTANCE)"
 	@echo "  make lima-down     Stop $(LIMA_INSTANCE)"
+
+setup-hooks:
+	git config core.hooksPath .githooks
+	@echo "Configured git core.hooksPath=.githooks"
 
 $(BUF):
 	@mkdir -p $(TOOLS_BIN)

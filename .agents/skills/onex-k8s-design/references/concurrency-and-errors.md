@@ -1,40 +1,24 @@
 # Go 并发、HTTP 加固与错误处理参考
 
-## 1. 优雅停机标准模式
+## 1. 优雅停机标准模式（优先复用 `pkg/server`）
 
-将服务生命周期绑定到 `ctx context.Context`，错误通道必须使用容量为 `1` 的缓冲通道防止取消时 goroutine 泄漏，并在停机时强制设定上限超时：
+常驻守护进程的 HTTP / gRPC 监听与停机排空应直接复用 `pkg/server`（`HTTPServer`、`GRPCServer` 与 `server.Serve(ctx, srvs...)`），不要在业务包里重复手写启停循环，也不要在 `pkg/options` 中绑定 Listener。
+
+若编写独立的自定义传输服务，叶子 `Server` 应遵循 `onex` 的 `Run() error` + `GracefulStop(ctx) error` 契约，并交由 `pkg/server.Serve` 统一预绑定、并发运行与优雅停机：
 
 ```go
-func (s *Server) Run(ctx context.Context) error {
-	httpServer := &http.Server{
-		Addr:              s.cfg.Addr,
-		Handler:           s.mux,
-		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
-		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
-	}
-}
+// pkg/server.Serve 标准编排范式（支持单服务与多服务）：
+// 1. 预绑定所有支持 Listen() 的服务（任一失败立即回滚已绑定 listener，Fail-Fast）
+// 2. 并发运行所有 srv.Run()，任一退出即联动关停其余服务
+// 3. 基于 context.Background() 创建带超时的 shutdownCtx 并发执行 GracefulStop
+err := pkgserver.Serve(ctx, httpSrv, grpcSrv)
 ```
 
 关键细节：
 - `shutdownCtx` 必须以 `context.Background()` 为父上下文（不能复用已取消的 `ctx`）。
-- 过滤 `http.ErrServerClosed`，它是 `Shutdown` 正常关闭时的预期返回值。
-- 始终配置 `ReadHeaderTimeout`（如 `10 * time.Second`）。
+- HTTP 服务过滤 `http.ErrServerClosed`（且 `Shutdown` 超时后降级调用 `srv.Close()` 避免 SSE/流式长连接挂死），gRPC 服务过滤 `grpc.ErrServerStopped`（且超时后降级调用 `grpcServer.Stop()`）。
+- 需要先就绪再对外注册的服务（如 `ylet`）应先调用 `grpcSrv.Listen()` 绑定端口/Socket，再启动注册心跳协程。
+- `http.Server` 始终配置 `ReadHeaderTimeout`（防慢速头攻击），承载 SSE / Streamable HTTP（如 `/mcp`）的实例不要设置短 `WriteTimeout`。
 
 ## 2. HTTP 与 Unix Domain Socket 客户端加固
 

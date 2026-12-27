@@ -147,21 +147,26 @@ func TestParseEndpoint(t *testing.T) {
 
 ### 4.3 原生 Fuzzing（`testing.F`）：守住解析器与协议安全边界
 
-对任何处理外部输入的函数（协议帧解码、路径/ID 校验、Endpoint 解析、HTTP 头解析），用极短代码即可挂载 Fuzz 测试：
+Go 内置 **覆盖率引导（Coverage-Guided）Fuzzer**：先由 `f.Add(...)` 提供初始种子，运行时会自动对输入做位翻转、截断、拼接等变异，优先朝着“触发新分支”的方向持续探索，专门捕获人工想不到的边界崩溃和逻辑漏洞。
+
+**适用边界（高 ROI 场景）**：仅用于**处理不可信或复杂外部输入的解析/编解码/校验函数**（如协议帧解码、Endpoint URI 解析、ID/路径安全校验、`Host`/路由解析、HTTP 头解析）；不要给普通 CRUD 业务函数滥写 Fuzz。
 
 ```go
 func FuzzParseEndpoint(f *testing.F) {
+	// 1. 种子样本（Seed Corpus）：放入典型合法与异常输入作为变异起点
 	f.Add("unix:///var/lib/yuling/run/ylet.sock")
 	f.Add("grpc://127.0.0.1:9090")
 	f.Add("://bad")
 	f.Add("")
 
+	// 2. 模糊测试体：对自动生成的变异输入 raw 验证不变量
 	f.Fuzz(func(t *testing.T, raw string) {
 		normalized, err := ParseEndpoint(raw)
 		if err != nil {
+			// 畸形输入正常返回错误即可，直接跳过
 			return
 		}
-		// 不变量：合法解析结果再次解析必须幂等
+		// 3. 断言普适不变量（这里验证幂等性）：合法解析结果再次解析不得报错且结果不变
 		again, err := ParseEndpoint(normalized)
 		if err != nil || again != normalized {
 			t.Fatalf("non-idempotent parse: %q -> %q -> (%q, %v)", raw, normalized, again, err)
@@ -170,8 +175,15 @@ func FuzzParseEndpoint(f *testing.F) {
 }
 ```
 
-- 平时 `go test ./...` 会自动把 `f.Add(...)` 种子当作普通回归单测跑一遍；
-- 发版前或修改解析器时运行 `go test -fuzz=FuzzParseEndpoint -fuzztime=30s ./...` 进行模糊探索，发现的崩溃用例会自动沉淀到 `testdata/fuzz/`。
+- **Fuzz 应该断言哪 4 类不变量（而非硬编码固定期望值）**：
+  1. **防崩溃与防 OOM（隐式生效）**：任何畸形输入都不允许触发 `panic`、数组越界、空指针或超限内存分配；
+  2. **幂等性（Idempotency）**：归一化/解析函数满足 `Parse(Parse(x)) == Parse(x)`；
+  3. **编解码往返（Round-Trip）**：对任意合法结构体或字节帧满足 `Decode(Encode(x)) == x`；
+  4. **安全边界不变量**：凡通过校验的 `SandboxId`/相对路径，必然不含 `..`、路径分隔符、控制字符或 `\x00`。
+- **标准运行与回归工作流**：
+  - **日常 `go test -race ./...`**：**不会**启动随机轰炸（毫秒级完成），仅自动复跑 `f.Add(...)` 种子与 `testdata/fuzz/` 中已保存的历史用例；
+  - **主动探索**：新增或修改解析器/协议编解码后，执行 `go test -fuzz=FuzzParseEndpoint -fuzztime=30s ./internal/<pkg>`；
+  - **永久回归沉淀**：一旦抓到崩溃或违反不变量，Go 会自动将最小化触发输入写入 `testdata/fuzz/<FuzzName>/<hash>`；修复 Bug 后将该文件一并提交进 Git，此后每次 `go test ./...` 自动防回归。
 
 ### 4.4 现代基准测试（Go 1.24+ `b.Loop()`）
 

@@ -9,7 +9,9 @@ import (
 	"fmt"
 	"net"
 	"net/url"
+	"strconv"
 	"strings"
+	"unicode"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/credentials/insecure"
@@ -36,7 +38,7 @@ type Client struct {
 // "unix:///var/lib/yuling/run/ylet.sock", "/var/lib/yuling/run/ylet.sock",
 // "grpc://10.0.0.12:9090", or "10.0.0.12:9090".
 func New(endpoint string) (*Client, error) {
-	normalized, target, err := parseEndpoint(endpoint)
+	normalized, target, err := ParseEndpoint(endpoint)
 	if err != nil {
 		return nil, err
 	}
@@ -56,10 +58,16 @@ func New(endpoint string) (*Client, error) {
 	}, nil
 }
 
-func parseEndpoint(endpoint string) (normalized string, target string, err error) {
+// ParseEndpoint validates and normalizes a gRPC endpoint URI (unix:///abs/path,
+// /abs/path, grpc://host:port, tcp://host:port, or host:port) into its canonical
+// display URI and grpc-go dial target.
+func ParseEndpoint(endpoint string) (normalized string, target string, err error) {
 	trimmed := strings.TrimSpace(endpoint)
 	if trimmed == "" {
-		return "", "", errors.New("node endpoint must not be empty")
+		return "", "", errors.New("endpoint must not be empty")
+	}
+	if hasControlRune(trimmed) {
+		return "", "", fmt.Errorf("endpoint %q must not contain control characters", endpoint)
 	}
 
 	if strings.HasPrefix(trimmed, "/") {
@@ -71,32 +79,68 @@ func parseEndpoint(endpoint string) (normalized string, target string, err error
 		if sockPath == "" || !strings.HasPrefix(sockPath, "/") {
 			return "", "", fmt.Errorf("unix socket endpoint %q must specify an absolute path", endpoint)
 		}
-		return trimmed, "unix://" + sockPath, nil
+		return "unix://" + sockPath, "unix://" + sockPath, nil
 	}
 
+	scheme := "grpc"
+	hostPort := trimmed
 	if strings.Contains(trimmed, "://") {
 		parsed, parseErr := url.Parse(trimmed)
 		if parseErr != nil {
-			return "", "", fmt.Errorf("parse node endpoint %q: %w", endpoint, parseErr)
+			return "", "", fmt.Errorf("parse endpoint %q: %w", endpoint, parseErr)
 		}
 		switch parsed.Scheme {
 		case "grpc", "tcp":
-			if parsed.Host == "" {
-				return "", "", fmt.Errorf("node endpoint %q missing host", endpoint)
-			}
-			if _, _, splitErr := net.SplitHostPort(parsed.Host); splitErr != nil {
-				return "", "", fmt.Errorf("node endpoint %q must include host:port: %w", endpoint, splitErr)
-			}
-			return parsed.Scheme + "://" + parsed.Host, "dns:///" + parsed.Host, nil
+			scheme = parsed.Scheme
 		default:
-			return "", "", fmt.Errorf("unsupported node endpoint scheme %q (expected unix, grpc, or tcp)", parsed.Scheme)
+			return "", "", fmt.Errorf("unsupported endpoint scheme %q (expected unix, grpc, or tcp)", parsed.Scheme)
 		}
+		if parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
+			return "", "", fmt.Errorf("endpoint %q must not contain userinfo, path, query, or fragment", endpoint)
+		}
+		hostPort = parsed.Host
 	}
 
-	if _, _, splitErr := net.SplitHostPort(trimmed); splitErr != nil {
-		return "", "", fmt.Errorf("invalid node endpoint %q (expected unix:///path or host:port): %w", endpoint, splitErr)
+	if err := validateHostPort(hostPort); err != nil {
+		return "", "", fmt.Errorf("invalid endpoint %q: %w", endpoint, err)
 	}
-	return "grpc://" + trimmed, "dns:///" + trimmed, nil
+	normalized = scheme + "://" + hostPort
+	if parsed, parseErr := url.Parse(normalized); parseErr != nil || parsed.Host != hostPort {
+		return "", "", fmt.Errorf("invalid endpoint host %q", endpoint)
+	}
+	return normalized, "dns:///" + hostPort, nil
+}
+
+func validateHostPort(hostPort string) error {
+	host, portStr, err := net.SplitHostPort(hostPort)
+	if err != nil {
+		return err
+	}
+	if host == "" {
+		return errors.New("host must not be empty")
+	}
+	for _, r := range host {
+		if unicode.IsSpace(r) || r == '/' || r == '?' || r == '#' || r == '@' {
+			return fmt.Errorf("invalid character %q in host", r)
+		}
+	}
+	port, err := strconv.Atoi(portStr)
+	if err != nil || port < 1 || port > 65535 {
+		return fmt.Errorf("port %q must be between 1 and 65535", portStr)
+	}
+	if strconv.Itoa(port) != portStr {
+		return fmt.Errorf("port %q must be in canonical decimal form", portStr)
+	}
+	return nil
+}
+
+func hasControlRune(s string) bool {
+	for _, r := range s {
+		if r < 0x20 || r == 0x7f {
+			return true
+		}
+	}
+	return false
 }
 
 // Endpoint returns the normalized target endpoint string.

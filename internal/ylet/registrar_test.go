@@ -38,7 +38,7 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 		t.Fatalf("NewClusterGRPCServer: %v", err)
 	}
 
-	srvCtx, srvCancel := context.WithCancel(context.Background())
+	srvCtx, srvCancel := context.WithCancel(t.Context())
 	srvDone := make(chan error, 1)
 	go func() { srvDone <- clusterSrv.Run(srvCtx) }()
 	t.Cleanup(func() {
@@ -74,26 +74,30 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = reg.Close() })
 
-	regCtx, regCancel := context.WithCancel(context.Background())
+	regCtx, regCancel := context.WithCancel(t.Context())
 	regDone := make(chan struct{})
 	go func() {
 		reg.Run(regCtx)
 		close(regDone)
 	}()
+	t.Cleanup(func() {
+		regCancel()
+		<-regDone
+	})
 
 	// 1. Node registers actively and becomes Ready.
 	waitUntil(t, 3*time.Second, func() bool {
-		rec, ok, _ := masterSvc.GetNode(context.Background(), "node-alpha")
+		rec, ok, _ := masterSvc.GetNode(t.Context(), "node-alpha")
 		return ok && rec.State == master.NodeStateReady && rec.ActiveSandboxes == 2
 	}, "node-alpha did not register")
 
 	// 2. Simulate master restart (registry cleared) -> next heartbeat triggers auto re-registration.
 	activeSandboxes.Store(5)
-	if err := masterSvc.DeregisterNode(context.Background(), "node-alpha"); err != nil {
+	if err := masterSvc.DeregisterNode(t.Context(), "node-alpha"); err != nil {
 		t.Fatalf("simulate registry loss: %v", err)
 	}
 	waitUntil(t, 4*time.Second, func() bool {
-		rec, ok, _ := masterSvc.GetNode(context.Background(), "node-alpha")
+		rec, ok, _ := masterSvc.GetNode(t.Context(), "node-alpha")
 		return ok && rec.State == master.NodeStateReady && rec.ActiveSandboxes == 5
 	}, "node-alpha did not auto re-register after registry loss")
 
@@ -101,7 +105,7 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	regCancel()
 	<-regDone
 
-	_, ok, err := masterSvc.GetNode(context.Background(), "node-alpha")
+	_, ok, err := masterSvc.GetNode(t.Context(), "node-alpha")
 	if err != nil || ok {
 		t.Fatalf("expected node-alpha to be deregistered on shutdown, got ok=%v err=%v", ok, err)
 	}

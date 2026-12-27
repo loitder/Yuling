@@ -5,8 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"log"
-	"net"
-	"net/url"
 	"os"
 	"strings"
 	"time"
@@ -15,6 +13,7 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 
 	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
+	"github.com/loitder/yuling/internal/nodeclient"
 	"github.com/loitder/yuling/pkg/version"
 )
 
@@ -58,9 +57,9 @@ type Registrar struct {
 
 // NewRegistrar constructs a Registrar connected to cfg.MasterEndpoint.
 func NewRegistrar(cfg RegistrarConfig) (*Registrar, error) {
-	normalized, target, err := parseMasterEndpoint(cfg.MasterEndpoint)
+	normalized, target, err := nodeclient.ParseEndpoint(cfg.MasterEndpoint)
 	if err != nil {
-		return nil, err
+		return nil, fmt.Errorf("invalid master endpoint: %w", err)
 	}
 	cfg.AdvertiseEndpoint = strings.TrimSpace(cfg.AdvertiseEndpoint)
 	if cfg.AdvertiseEndpoint == "" {
@@ -254,40 +253,4 @@ func sleepContext(ctx context.Context, d time.Duration) bool {
 	case <-timer.C:
 		return true
 	}
-}
-
-func parseMasterEndpoint(endpoint string) (normalized, target string, err error) {
-	trimmed := strings.TrimSpace(endpoint)
-	if trimmed == "" {
-		return "", "", errors.New("master endpoint must not be empty")
-	}
-	if strings.HasPrefix(trimmed, "/") {
-		trimmed = "unix://" + trimmed
-	}
-	if strings.HasPrefix(trimmed, "unix://") {
-		sockPath := strings.TrimPrefix(trimmed, "unix://")
-		if sockPath == "" || !strings.HasPrefix(sockPath, "/") {
-			return "", "", fmt.Errorf("master unix endpoint %q must specify an absolute path", endpoint)
-		}
-		return trimmed, "unix://" + sockPath, nil
-	}
-	if strings.Contains(trimmed, "://") {
-		parsed, parseErr := url.Parse(trimmed)
-		if parseErr != nil {
-			return "", "", fmt.Errorf("parse master endpoint %q: %w", endpoint, parseErr)
-		}
-		switch parsed.Scheme {
-		case "grpc", "tcp":
-			if _, _, splitErr := net.SplitHostPort(parsed.Host); splitErr != nil {
-				return "", "", fmt.Errorf("master endpoint %q must include host:port: %w", endpoint, splitErr)
-			}
-			return parsed.Scheme + "://" + parsed.Host, "dns:///" + parsed.Host, nil
-		default:
-			return "", "", fmt.Errorf("unsupported master endpoint scheme %q (expected unix, grpc, or tcp)", parsed.Scheme)
-		}
-	}
-	if _, _, splitErr := net.SplitHostPort(trimmed); splitErr != nil {
-		return "", "", fmt.Errorf("invalid master endpoint %q (expected unix:///path or host:port): %w", endpoint, splitErr)
-	}
-	return "grpc://" + trimmed, "dns:///" + trimmed, nil
 }

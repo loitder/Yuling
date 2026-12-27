@@ -71,7 +71,6 @@ type NodeRegistry interface {
 type MemoryNodeRegistry struct {
 	mu       sync.RWMutex
 	leaseTTL time.Duration
-	now      func() time.Time
 	nodes    map[string]NodeRecord
 }
 
@@ -82,19 +81,8 @@ func NewMemoryNodeRegistry(leaseTTL time.Duration) *MemoryNodeRegistry {
 	}
 	return &MemoryNodeRegistry{
 		leaseTTL: leaseTTL,
-		now:      time.Now,
 		nodes:    make(map[string]NodeRecord),
 	}
-}
-
-// SetClock overrides the clock used for lease expiration checks (intended for tests).
-func (r *MemoryNodeRegistry) SetClock(fn func() time.Time) {
-	if fn == nil {
-		return
-	}
-	r.mu.Lock()
-	defer r.mu.Unlock()
-	r.now = fn
 }
 
 // Register inserts or refreshes a compute node record and resets its lease timestamp.
@@ -111,7 +99,7 @@ func (r *MemoryNodeRegistry) Register(_ context.Context, record NodeRecord) erro
 	r.mu.Lock()
 	defer r.mu.Unlock()
 
-	now := r.now().UTC()
+	now := time.Now().UTC()
 	stored := cloneRecord(record)
 	stored.NodeID = id
 	stored.AdvertiseEndpoint = ep
@@ -141,7 +129,7 @@ func (r *MemoryNodeRegistry) Heartbeat(_ context.Context, update HeartbeatUpdate
 		return false, nil
 	}
 
-	now := r.now().UTC()
+	now := time.Now().UTC()
 	rec.Healthy = update.Healthy
 	rec.ActiveSandboxes = update.ActiveSandboxes
 	if ep := strings.TrimSpace(update.AdvertiseEndpoint); ep != "" {
@@ -175,7 +163,7 @@ func (r *MemoryNodeRegistry) Get(_ context.Context, nodeID string) (NodeRecord, 
 	if !ok {
 		return NodeRecord{}, false, nil
 	}
-	return evaluateRecord(rec, r.now().UTC(), r.leaseTTL), true, nil
+	return evaluateRecord(rec, time.Now().UTC(), r.leaseTTL), true, nil
 }
 
 // List returns all registered nodes sorted deterministically by NodeID.
@@ -183,7 +171,7 @@ func (r *MemoryNodeRegistry) List(_ context.Context) ([]NodeRecord, error) {
 	r.mu.RLock()
 	defer r.mu.RUnlock()
 
-	now := r.now().UTC()
+	now := time.Now().UTC()
 	out := make([]NodeRecord, 0, len(r.nodes))
 	for _, rec := range r.nodes {
 		out = append(out, evaluateRecord(rec, now, r.leaseTTL))

@@ -54,7 +54,7 @@ func runSampleApp(t *testing.T, opts *sampleOptions, args []string) error {
 		app.WithRunFunc(func(context.Context) error { return nil }),
 	)
 	application.Command().SetArgs(args)
-	return application.RunContext(context.Background())
+	return application.RunContext(t.Context())
 }
 
 func TestConfigPrecedenceDefaultsYAMLEnvCLI(t *testing.T) {

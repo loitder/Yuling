@@ -42,11 +42,11 @@ func run(opts *options.ServerOptions) app.RunFunc {
 			return fmt.Errorf("build ylet config: %w", err)
 		}
 
-		daemon, err := cfg.Complete().New()
+		srv, err := cfg.NewServer()
 		if err != nil {
-			return fmt.Errorf("create ylet daemon: %w", err)
+			return fmt.Errorf("create ylet server: %w", err)
 		}
 
-		return daemon.Run(ctx)
+		return srv.Run(ctx)
 	}
 }

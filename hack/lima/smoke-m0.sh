@@ -34,7 +34,7 @@ echo "[1/6] Verifying standalone Rust containerd-shim-yuling-v2 doctor against X
 echo "[2/6] Starting Go yl-master (zero static node config; HTTP=$HTTP_ADDR, ClusterGRPC=$CLUSTER_GRPC_ADDR)..."
 "$BIN_DIR/yl-master" \
   --http.addr "$HTTP_ADDR" \
-  --cluster-grpc.endpoint "$CLUSTER_GRPC_ADDR" \
+  --cluster-grpc.addr "$CLUSTER_GRPC_ADDR" \
   --lease.heartbeat-interval 1s \
   --lease.node-lease-ttl 5s >"$WORK_DIR/yl-master.log" 2>&1 &
 server_pid=$!
@@ -68,7 +68,8 @@ echo "[4/6] Starting Go ylet ($NODE_ID) with active registration & heartbeat to 
 "$BIN_DIR/ylet" \
   --node.id "$NODE_ID" \
   --node.data-dir "$DATA_DIR" \
-  --grpc.endpoint "unix://$NODE_SOCK" \
+  --grpc.network unix \
+  --grpc.addr "$NODE_SOCK" \
   --node.advertise-endpoint "unix://$NODE_SOCK" \
   --cluster.master-endpoint "$CLUSTER_GRPC_ADDR" \
   --runtime.containerd-socket "$CONTAINERD_SOCK" \

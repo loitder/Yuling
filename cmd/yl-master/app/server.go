@@ -43,7 +43,7 @@ func run(opts *options.ServerOptions) app.RunFunc {
 			return fmt.Errorf("build yl-master config: %w", err)
 		}
 
-		srv, err := cfg.Complete().New()
+		srv, err := cfg.NewServer()
 		if err != nil {
 			return fmt.Errorf("create yl-master server: %w", err)
 		}

@@ -8,8 +8,13 @@ import (
 	"testing"
 	"time"
 
+	"google.golang.org/grpc"
+
+	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
 	"github.com/loitder/yuling/internal/master"
 	"github.com/loitder/yuling/internal/ylet"
+	"github.com/loitder/yuling/pkg/options"
+	pkgserver "github.com/loitder/yuling/pkg/server"
 )
 
 func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
@@ -30,26 +35,35 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = masterSvc.Close() })
 
-	clusterSrv, err := master.NewClusterGRPCServer(master.ClusterGRPCConfig{
-		ListenEndpoint: "unix://" + clusterSock,
-		Service:        masterSvc,
-	})
+	clusterHandler, err := master.NewClusterGRPCHandler(masterSvc)
 	if err != nil {
-		t.Fatalf("NewClusterGRPCServer: %v", err)
+		t.Fatalf("NewClusterGRPCHandler: %v", err)
+	}
+	clusterSrv, err := pkgserver.NewGRPCServer(
+		&options.GRPCOptions{
+			Network: "unix",
+			Addr:    clusterSock,
+			Timeout: 5 * time.Second,
+		},
+		nil,
+		func(reg grpc.ServiceRegistrar) {
+			masterv1.RegisterClusterServiceServer(reg, clusterHandler)
+		},
+	)
+	if err != nil {
+		t.Fatalf("NewGRPCServer: %v", err)
+	}
+	if _, err := clusterSrv.Listen(); err != nil {
+		t.Fatalf("clusterSrv.Listen: %v", err)
 	}
 
 	srvCtx, srvCancel := context.WithCancel(t.Context())
 	srvDone := make(chan error, 1)
-	go func() { srvDone <- clusterSrv.Run(srvCtx) }()
+	go func() { srvDone <- pkgserver.Serve(srvCtx, clusterSrv) }()
 	t.Cleanup(func() {
 		srvCancel()
 		<-srvDone
 	})
-
-	waitUntil(t, 3*time.Second, func() bool {
-		_, statErr := os.Stat(clusterSock)
-		return statErr == nil
-	}, "cluster gRPC socket did not appear")
 
 	var activeSandboxes atomic.Uint32
 	activeSandboxes.Store(2)

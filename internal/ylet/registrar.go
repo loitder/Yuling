@@ -4,7 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"os"
 	"strings"
 	"time"
@@ -118,12 +118,12 @@ func (r *Registrar) Run(ctx context.Context) {
 				if ctx.Err() != nil {
 					return
 				}
-				log.Printf(
-					"registrar: failed to register node %q with %s: %v (retrying in %s)",
-					r.cfg.NodeID,
-					r.masterEndpoint,
-					err,
-					r.cfg.RetryInterval,
+				slog.Warn(
+					"registrar failed to register node; retrying",
+					"node_id", r.cfg.NodeID,
+					"master", r.masterEndpoint,
+					"retry_in", r.cfg.RetryInterval,
+					"err", err,
 				)
 				if !sleepContext(ctx, r.cfg.RetryInterval) {
 					return
@@ -132,12 +132,12 @@ func (r *Registrar) Run(ctx context.Context) {
 			}
 			registered = true
 			interval = nextInterval
-			log.Printf(
-				"registrar: registered node %q (advertise=%s) with %s (heartbeat=%s)",
-				r.cfg.NodeID,
-				r.cfg.AdvertiseEndpoint,
-				r.masterEndpoint,
-				interval,
+			slog.Info(
+				"registrar registered node",
+				"node_id", r.cfg.NodeID,
+				"advertise", r.cfg.AdvertiseEndpoint,
+				"master", r.masterEndpoint,
+				"heartbeat", interval,
 			)
 		}
 
@@ -152,16 +152,16 @@ func (r *Registrar) Run(ctx context.Context) {
 				r.deregisterBestEffort("ylet graceful shutdown")
 				return
 			}
-			log.Printf(
-				"registrar: heartbeat for node %q to %s failed: %v",
-				r.cfg.NodeID,
-				r.masterEndpoint,
-				err,
+			slog.Warn(
+				"registrar heartbeat failed",
+				"node_id", r.cfg.NodeID,
+				"master", r.masterEndpoint,
+				"err", err,
 			)
 			continue
 		}
 		if reregister {
-			log.Printf("registrar: master %s requested re-registration for node %q", r.masterEndpoint, r.cfg.NodeID)
+			slog.Info("registrar re-registration requested by master", "node_id", r.cfg.NodeID, "master", r.masterEndpoint)
 			registered = false
 			continue
 		}
@@ -231,10 +231,10 @@ func (r *Registrar) deregisterBestEffort(reason string) {
 		NodeId: r.cfg.NodeID,
 		Reason: reason,
 	}); err != nil {
-		log.Printf("registrar: deregister node %q from %s failed: %v", r.cfg.NodeID, r.masterEndpoint, err)
+		slog.Warn("registrar failed to deregister node", "node_id", r.cfg.NodeID, "master", r.masterEndpoint, "err", err)
 		return
 	}
-	log.Printf("registrar: deregistered node %q from %s", r.cfg.NodeID, r.masterEndpoint)
+	slog.Info("registrar deregistered node", "node_id", r.cfg.NodeID, "master", r.masterEndpoint)
 }
 
 func clampHeartbeatInterval(secs uint32) time.Duration {

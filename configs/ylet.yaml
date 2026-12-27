@@ -1,10 +1,12 @@
 # Example configuration for ylet (Go compute node agent).
-# CLI flags mirror YAML paths 1:1 (e.g. --node.id, --grpc.endpoint, --cluster.master-endpoint).
+# CLI flags mirror YAML paths 1:1 (e.g. --node.id, --grpc.network, --grpc.addr, --cluster.master-endpoint).
 #
 # Usage:
 #   ylet -c configs/ylet.yaml
 # Environment overrides (prefix YLET_):
 #   YLET_NODE_ID=node-01
+#   YLET_GRPC_NETWORK=tcp
+#   YLET_GRPC_ADDR=0.0.0.0:9090
 #   YLET_CLUSTER_MASTER_ENDPOINT=10.0.0.10:9080
 #   YLET_RUNTIME_CONTAINERD_SOCKET=/run/containerd/containerd.sock
 
@@ -15,8 +17,9 @@ node:
   skip-preflight: false
 
 grpc:
-  endpoint: unix:///var/lib/yuling/run/ylet.sock
-  shutdown-timeout: 5s
+  network: unix
+  addr: /var/lib/yuling/run/ylet.sock
+  timeout: 30s
 
 cluster:
   master-endpoint: 127.0.0.1:9080

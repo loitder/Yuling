@@ -7,7 +7,6 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"log"
 	"net/http"
 	"time"
 
@@ -62,98 +61,47 @@ type APIError struct {
 	Message string `json:"message"`
 }
 
-// Default server configuration values applied when Config fields are zero-valued.
-const (
-	DefaultAddr              = "127.0.0.1:8080"
-	DefaultReadHeaderTimeout = 10 * time.Second
-	DefaultShutdownTimeout   = 5 * time.Second
-)
-
-// Config configures a northbound HTTP Server.
-type Config struct {
-	Addr              string
-	ReadHeaderTimeout time.Duration
-	ShutdownTimeout   time.Duration
-	Master            MasterService
+// Handler serves northbound HTTP/REST and MCP routes backed by a MasterService.
+type Handler struct {
+	master MasterService
+	mux    *http.ServeMux
 }
 
-// Server serves northbound HTTP/REST and MCP routes backed by a MasterService.
-type Server struct {
-	cfg Config
-	mux *http.ServeMux
-}
-
-// New constructs a Server from cfg, applying safe defaults for zero-valued timeouts.
-func New(cfg Config) (*Server, error) {
-	if cfg.Master == nil {
-		return nil, errors.New("apiserver: Master must not be nil")
-	}
-	if cfg.Addr == "" {
-		cfg.Addr = DefaultAddr
-	}
-	if cfg.ReadHeaderTimeout <= 0 {
-		cfg.ReadHeaderTimeout = DefaultReadHeaderTimeout
-	}
-	if cfg.ShutdownTimeout <= 0 {
-		cfg.ShutdownTimeout = DefaultShutdownTimeout
+// NewHandler constructs a northbound HTTP Handler backed by masterSvc.
+func NewHandler(masterSvc MasterService) (*Handler, error) {
+	if masterSvc == nil {
+		return nil, errors.New("apiserver: MasterService must not be nil")
 	}
 
-	s := &Server{
-		cfg: cfg,
-		mux: http.NewServeMux(),
+	h := &Handler{
+		master: masterSvc,
+		mux:    http.NewServeMux(),
 	}
-	s.registerRoutes()
-	return s, nil
+	h.registerRoutes()
+	return h, nil
 }
 
 // ServeHTTP satisfies http.Handler.
-func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
-	s.mux.ServeHTTP(w, r)
+func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	h.mux.ServeHTTP(w, r)
 }
 
-// Run starts listening on cfg.Addr and shuts down gracefully when ctx is canceled.
-func (s *Server) Run(ctx context.Context) error {
-	httpServer := &http.Server{
-		Addr:              s.cfg.Addr,
-		Handler:           s.mux,
-		ReadHeaderTimeout: s.cfg.ReadHeaderTimeout,
-	}
-
-	errCh := make(chan error, 1)
-	go func() {
-		log.Printf("yl-master %s northbound HTTP listening on http://%s", version.Short(), s.cfg.Addr)
-		if err := httpServer.ListenAndServe(); err != nil && !errors.Is(err, http.ErrServerClosed) {
-			errCh <- err
-		}
-		close(errCh)
-	}()
-
-	select {
-	case err := <-errCh:
-		return err
-	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), s.cfg.ShutdownTimeout)
-		defer cancel()
-		return httpServer.Shutdown(shutdownCtx)
-	}
-}
-
-func (s *Server) registerRoutes() {
-	s.mux.HandleFunc("GET /healthz", s.handleHealthz)
-	s.mux.HandleFunc("GET /v1/nodes", s.handleListNodes)
-	s.mux.HandleFunc("GET /v1/nodes/{node_id}/doctor", s.handleNodeDoctor)
+func (h *Handler) registerRoutes() {
+	h.mux.HandleFunc("GET /healthz", h.handleHealthz)
+	h.mux.HandleFunc("GET /v1/nodes", h.handleListNodes)
+	h.mux.HandleFunc("GET /v1/nodes/{node_id}/doctor", h.handleNodeDoctor)
 
 	// E2B-compatible sandbox lifecycle routes (wired to master/ylet in M1).
-	s.mux.HandleFunc("GET /sandboxes", s.handleM1Placeholder)
-	s.mux.HandleFunc("POST /sandboxes", s.handleM1Placeholder)
+	h.mux.HandleFunc("GET /sandboxes", h.handleM1Placeholder)
+	h.mux.HandleFunc("POST /sandboxes", h.handleM1Placeholder)
 
 	// Native Model Context Protocol (Streamable HTTP) endpoint (wired in M1).
-	s.mux.HandleFunc("POST /mcp", s.handleM1Placeholder)
-	s.mux.HandleFunc("GET /mcp", s.handleM1Placeholder)
+	h.mux.HandleFunc("POST /mcp", h.handleM1Placeholder)
+	h.mux.HandleFunc("GET /mcp", h.handleM1Placeholder)
 }
 
-func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
-	records, err := s.cfg.Master.ListNodes(r.Context())
+func (h *Handler) handleHealthz(w http.ResponseWriter, r *http.Request) {
+	records, err := h.master.ListNodes(r.Context())
 	if err != nil {
 		writeJSON(w, http.StatusServiceUnavailable, HealthStatus{
 			ControlPlaneVersion: version.Short(),
@@ -196,8 +144,8 @@ func (s *Server) handleHealthz(w http.ResponseWriter, r *http.Request) {
 	})
 }
 
-func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
-	records, err := s.cfg.Master.ListNodes(r.Context())
+func (h *Handler) handleListNodes(w http.ResponseWriter, r *http.Request) {
+	records, err := h.master.ListNodes(r.Context())
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "list_nodes_failed", err.Error())
 		return
@@ -210,9 +158,9 @@ func (s *Server) handleListNodes(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, NodeListResponse{Nodes: nodes})
 }
 
-func (s *Server) handleNodeDoctor(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleNodeDoctor(w http.ResponseWriter, r *http.Request) {
 	nodeID := r.PathValue("node_id")
-	report, err := s.cfg.Master.RunNodeDoctor(r.Context(), nodeID)
+	report, err := h.master.RunNodeDoctor(r.Context(), nodeID)
 	if err != nil {
 		if errors.Is(err, master.ErrNodeNotFound) {
 			writeError(w, http.StatusNotFound, "node_not_found", err.Error())
@@ -240,7 +188,7 @@ func (s *Server) handleNodeDoctor(w http.ResponseWriter, r *http.Request) {
 	_, _ = w.Write(payload)
 }
 
-func (s *Server) handleM1Placeholder(w http.ResponseWriter, r *http.Request) {
+func (h *Handler) handleM1Placeholder(w http.ResponseWriter, r *http.Request) {
 	writeError(w, http.StatusNotImplemented, "not_implemented", r.Method+" "+r.URL.Path+" is scheduled for milestone M1")
 }
 

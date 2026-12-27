@@ -4,250 +4,160 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log"
-	"net"
-	"net/url"
-	"os"
-	"path/filepath"
-	"strings"
-	"time"
+	"log/slog"
+	"sync"
 
 	"google.golang.org/grpc"
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 	"github.com/loitder/yuling/internal/nodeclient"
-	"github.com/loitder/yuling/pkg/version"
+	"github.com/loitder/yuling/internal/shimclient"
+	"github.com/loitder/yuling/pkg/options"
+	pkgserver "github.com/loitder/yuling/pkg/server"
 )
 
-// DefaultShutdownTimeout bounds graceful gRPC draining during daemon shutdown.
-const DefaultShutdownTimeout = 5 * time.Second
-
-// Config configures a Go ylet Node API v1 gRPC server.
+// Config holds the runtime configuration for the ylet compute node daemon.
 type Config struct {
-	ListenEndpoint   string
-	DataDir          string
-	ShutdownTimeout  time.Duration
-	HostProber       HostProber
-	ContainerdProber ContainerdProber
-	ShimProber       ShimProber
+	GRPCOptions *options.GRPCOptions
+
+	NodeID            string
+	AdvertiseEndpoint string // defaults to the Node API v1 listen endpoint
+	DataDir           string
+	SkipPreflight     bool
+
+	MasterEndpoint string // optional; enables ClusterService registration
+
+	ContainerdSocket string
+	ShimBinary       string
+	ShimExtSocket    string // optional; preferred over ShimBinary when set
 }
 
-// Server serves yuling.node.v1.NodeService over Unix domain sockets or TCP.
+// Server runs the Node API v1 gRPC server, preflight checks, and optional
+// master registration.
 type Server struct {
-	nodev1.UnimplementedNodeServiceServer
-	cfg Config
+	doctor        *doctor
+	skipPreflight bool
+	grpcSrv       *pkgserver.GRPCServer
+	reg           *Registrar
 }
 
-// New constructs a Server from cfg, applying safe defaults where omitted.
-func New(cfg Config) (*Server, error) {
-	if cfg.HostProber == nil {
-		return nil, errors.New("ylet: HostProber must not be nil")
-	}
-	if cfg.ContainerdProber == nil {
-		return nil, errors.New("ylet: ContainerdProber must not be nil")
-	}
-	if cfg.ShimProber == nil {
-		return nil, errors.New("ylet: ShimProber must not be nil")
-	}
-	if strings.TrimSpace(cfg.ListenEndpoint) == "" {
-		cfg.ListenEndpoint = nodeclient.DefaultEndpoint
-	}
-	if strings.TrimSpace(cfg.DataDir) == "" {
-		cfg.DataDir = DefaultDataDir
-	}
-	if cfg.ShutdownTimeout <= 0 {
-		cfg.ShutdownTimeout = DefaultShutdownTimeout
+// NewServer assembles a ylet Server from Config.
+func (c *Config) NewServer() (*Server, error) {
+	if c.GRPCOptions == nil {
+		return nil, errors.New("ylet: GRPCOptions must not be nil")
 	}
 
-	return &Server{cfg: cfg}, nil
-}
-
-// RunDoctorReport executes all host, containerd, and yl-shim readiness checks.
-func (s *Server) RunDoctorReport(ctx context.Context) *nodev1.DoctorReport {
-	hostOS, hostArch := fallbackHostOSArch()
-	report := &nodev1.DoctorReport{
-		Os:      hostOS,
-		Arch:    hostArch,
-		DataDir: s.cfg.DataDir,
-	}
-
-	hostReport, err := s.cfg.HostProber.ProbeHost(ctx, s.cfg.DataDir)
+	host, shim, err := newShimProbers(c.ShimExtSocket, c.ShimBinary)
 	if err != nil {
-		report.Checks = append(report.Checks, &nodev1.CheckItem{
-			Name:   "host_probe",
-			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: err.Error(),
+		return nil, err
+	}
+	d := &doctor{
+		dataDir:    c.DataDir,
+		host:       host,
+		containerd: NewContainerdClientProber(c.ContainerdSocket),
+		shim:       shim,
+	}
+
+	grpcSrv, err := pkgserver.NewGRPCServer(c.GRPCOptions, nil, func(reg grpc.ServiceRegistrar) {
+		nodev1.RegisterNodeServiceServer(reg, &nodeHandler{doctor: d})
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create Node API v1 gRPC server: %w", err)
+	}
+
+	s := &Server{doctor: d, skipPreflight: c.SkipPreflight, grpcSrv: grpcSrv}
+
+	if c.MasterEndpoint != "" {
+		advertise := c.AdvertiseEndpoint
+		if advertise == "" {
+			advertise = listenEndpoint(c.GRPCOptions)
+		}
+		s.reg, err = NewRegistrar(RegistrarConfig{
+			MasterEndpoint:    c.MasterEndpoint,
+			NodeID:            c.NodeID,
+			AdvertiseEndpoint: advertise,
+			DataDir:           c.DataDir,
+			Snapshot: func(ctx context.Context) NodeSnapshot {
+				rep := d.Report(ctx)
+				return NodeSnapshot{
+					OS:      rep.GetOs(),
+					Arch:    rep.GetArch(),
+					Healthy: nodeclient.IsDoctorHealthy(rep),
+				}
+			},
 		})
-	} else {
-		if hostReport.GetOs() != "" {
-			report.Os = hostReport.GetOs()
-		}
-		if hostReport.GetArch() != "" {
-			report.Arch = hostReport.GetArch()
-		}
-		if hostReport.GetDataDir() != "" {
-			report.DataDir = hostReport.GetDataDir()
-		}
-		for _, c := range hostReport.GetChecks() {
-			report.Checks = append(report.Checks, &nodev1.CheckItem{
-				Name:   c.GetName(),
-				Status: mapProbeStatus(c.GetStatus()),
-				Detail: c.GetDetail(),
-			})
+		if err != nil {
+			return nil, fmt.Errorf("create master registrar: %w", err)
 		}
 	}
 
-	report.Checks = append(report.Checks, s.cfg.ContainerdProber.CheckContainerd(ctx))
-	report.Checks = append(report.Checks, s.cfg.ShimProber.CheckShim(ctx))
-	return report
+	return s, nil
 }
 
-// GetNodeInfo implements yuling.node.v1.NodeService/GetNodeInfo.
-func (s *Server) GetNodeInfo(ctx context.Context, _ *nodev1.GetNodeInfoRequest) (*nodev1.GetNodeInfoResponse, error) {
-	report := s.RunDoctorReport(ctx)
-	return &nodev1.GetNodeInfoResponse{
-		Info: &nodev1.NodeInfo{
-			NodeVersion:     version.Short(),
-			Os:              report.GetOs(),
-			Arch:            report.GetArch(),
-			DataDir:         s.cfg.DataDir,
-			Healthy:         nodeclient.IsDoctorHealthy(report),
-			ActiveSandboxes: 0,
-		},
-	}, nil
-}
-
-// RunDoctor implements yuling.node.v1.NodeService/RunDoctor.
-func (s *Server) RunDoctor(ctx context.Context, _ *nodev1.RunDoctorRequest) (*nodev1.RunDoctorResponse, error) {
-	return &nodev1.RunDoctorResponse{
-		Report: s.RunDoctorReport(ctx),
-	}, nil
-}
-
-// Run binds the configured Unix or TCP endpoint, serves Node API v1 gRPC, and
-// shuts down gracefully when ctx is canceled.
+// Run executes preflight checks, binds the Node API v1 listener, starts
+// optional master registration, and serves until ctx is canceled.
 func (s *Server) Run(ctx context.Context) error {
-	ln, normalized, cleanup, err := listenEndpoint(s.cfg.ListenEndpoint)
-	if err != nil {
-		return err
+	if s.reg != nil {
+		defer func() { _ = s.reg.Close() }()
 	}
-	defer cleanup()
 
-	grpcServer := grpc.NewServer()
-	nodev1.RegisterNodeServiceServer(grpcServer, s)
-
-	errCh := make(chan error, 1)
-	go func() {
-		log.Printf(
-			"ylet %s listening on %s (data_dir=%s, protocol=grpc/yuling.node.v1.NodeService)",
-			version.Short(),
-			normalized,
-			s.cfg.DataDir,
+	report := s.doctor.Report(ctx)
+	for _, item := range report.GetChecks() {
+		slog.Info("preflight check", "status", checkStatusBadge(item.GetStatus()), "check", item.GetName(), "detail", item.GetDetail())
+	}
+	if !s.skipPreflight && !nodeclient.IsDoctorHealthy(report) {
+		return fmt.Errorf(
+			"host/runtime preflight checks failed against %s; fix readiness issues or pass --node.skip-preflight",
+			s.doctor.dataDir,
 		)
-		if serveErr := grpcServer.Serve(ln); serveErr != nil {
-			errCh <- serveErr
-		}
-		close(errCh)
-	}()
+	}
 
-	select {
-	case serveErr := <-errCh:
-		return serveErr
-	case <-ctx.Done():
-		done := make(chan struct{})
+	// Bind before registering so yl-master's immediate callbacks (e.g.
+	// RunNodeDoctor) never race socket creation.
+	if _, err := s.grpcSrv.Listen(); err != nil {
+		return fmt.Errorf("listen Node API v1: %w", err)
+	}
+
+	runCtx, cancel := context.WithCancel(ctx)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	if s.reg != nil {
+		wg.Add(1)
 		go func() {
-			grpcServer.GracefulStop()
-			close(done)
+			defer wg.Done()
+			s.reg.Run(runCtx)
 		}()
-
-		timer := time.NewTimer(s.cfg.ShutdownTimeout)
-		defer timer.Stop()
-		select {
-		case <-done:
-		case <-timer.C:
-			grpcServer.Stop()
-		}
-		return nil
 	}
+
+	err := pkgserver.Serve(runCtx, s.grpcSrv)
+	cancel()
+	wg.Wait()
+	return err
 }
 
-func listenEndpoint(endpoint string) (net.Listener, string, func(), error) {
-	trimmed := strings.TrimSpace(endpoint)
-	if trimmed == "" {
-		return nil, "", nil, errors.New("listen endpoint must not be empty")
+// newShimProbers prefers the live yl-shim ttrpc socket and falls back to
+// executing the shim binary.
+func newShimProbers(extSocket, binary string) (HostProber, ShimProber, error) {
+	if extSocket == "" {
+		p := NewExecShimProber(binary)
+		return p, p, nil
 	}
-	if strings.HasPrefix(trimmed, "/") {
-		trimmed = "unix://" + trimmed
-	}
-
-	if strings.HasPrefix(trimmed, "unix://") {
-		sockPath := strings.TrimPrefix(trimmed, "unix://")
-		if sockPath == "" || !strings.HasPrefix(sockPath, "/") {
-			return nil, "", nil, fmt.Errorf("unix listen endpoint %q must be an absolute path", endpoint)
-		}
-		if err := prepareUnixSocket(sockPath); err != nil {
-			return nil, "", nil, err
-		}
-		ln, err := net.Listen("unix", sockPath)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("bind Unix socket %s: %w", sockPath, err)
-		}
-		if err := os.Chmod(sockPath, 0o660); err != nil {
-			_ = ln.Close()
-			_ = os.Remove(sockPath)
-			return nil, "", nil, fmt.Errorf("chmod Unix socket %s: %w", sockPath, err)
-		}
-		cleanup := func() {
-			_ = ln.Close()
-			_ = os.Remove(sockPath)
-		}
-		return ln, trimmed, cleanup, nil
-	}
-
-	hostPort := trimmed
-	scheme := "grpc"
-	if strings.Contains(trimmed, "://") {
-		parsed, err := url.Parse(trimmed)
-		if err != nil {
-			return nil, "", nil, fmt.Errorf("parse listen endpoint %q: %w", endpoint, err)
-		}
-		switch parsed.Scheme {
-		case "grpc", "tcp":
-			scheme = parsed.Scheme
-			hostPort = parsed.Host
-		default:
-			return nil, "", nil, fmt.Errorf("unsupported listen scheme %q (expected unix, grpc, or tcp)", parsed.Scheme)
-		}
-	}
-	if _, _, err := net.SplitHostPort(hostPort); err != nil {
-		return nil, "", nil, fmt.Errorf("invalid TCP listen endpoint %q: %w", endpoint, err)
-	}
-
-	ln, err := net.Listen("tcp", hostPort)
+	sc, err := shimclient.New(extSocket)
 	if err != nil {
-		return nil, "", nil, fmt.Errorf("bind TCP listener %s: %w", hostPort, err)
+		return nil, nil, fmt.Errorf("invalid runtime.shim-ext-socket: %w", err)
 	}
-	cleanup := func() { _ = ln.Close() }
-	return ln, scheme + "://" + hostPort, cleanup, nil
+	p, err := NewTTRPCProber(sc)
+	if err != nil {
+		return nil, nil, err
+	}
+	return p, p, nil
 }
 
-func prepareUnixSocket(sockPath string) error {
-	parent := filepath.Dir(sockPath)
-	if err := os.MkdirAll(parent, 0o755); err != nil {
-		return fmt.Errorf("create socket parent directory %s: %w", parent, err)
+// listenEndpoint returns the dial endpoint for a Node API v1 listener.
+func listenEndpoint(o *options.GRPCOptions) string {
+	if o.Network == "unix" {
+		return "unix://" + o.Addr
 	}
-	info, err := os.Lstat(sockPath)
-	if err != nil {
-		if errors.Is(err, os.ErrNotExist) {
-			return nil
-		}
-		return fmt.Errorf("stat existing path %s: %w", sockPath, err)
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return fmt.Errorf("refusing to remove non-socket file at %s", sockPath)
-	}
-	if err := os.Remove(sockPath); err != nil {
-		return fmt.Errorf("remove stale socket %s: %w", sockPath, err)
-	}
-	return nil
+	return o.Addr
 }

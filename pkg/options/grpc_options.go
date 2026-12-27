@@ -1,93 +1,60 @@
 package options
 
 import (
-	"errors"
 	"fmt"
-	"strings"
+	"path/filepath"
 	"time"
 
 	"github.com/spf13/pflag"
-
-	"github.com/loitder/yuling/pkg/app"
 )
 
-// DefaultGRPCShutdownTimeout bounds graceful gRPC server draining.
-const DefaultGRPCShutdownTimeout = 5 * time.Second
+var _ IOptions = (*GRPCOptions)(nil)
 
-// GRPCOptions holds CLI flags and YAML/env bindings for a gRPC server subsystem (TCP or Unix socket).
+// GRPCOptions are for creating an unauthenticated, unauthorized, insecure port.
 type GRPCOptions struct {
-	Endpoint        string        `mapstructure:"endpoint"`
-	ShutdownTimeout time.Duration `mapstructure:"shutdown-timeout"`
+	// Network with server network ("tcp" or "unix").
+	Network string `json:"network" mapstructure:"network"`
 
-	prefix      string
-	listenUsage string
+	// Address with server address (ip:port, or an absolute socket path for "unix").
+	Addr string `json:"addr" mapstructure:"addr"`
+
+	// Timeout with server timeout.
+	Timeout time.Duration `json:"timeout" mapstructure:"timeout"`
 }
 
-// GRPCOption customizes dotted prefix or help text for GRPCOptions.
-type GRPCOption func(*GRPCOptions)
-
-// WithGRPCPrefix sets the dotted section prefix (defaults to "grpc", e.g. "cluster-grpc").
-func WithGRPCPrefix(prefix string) GRPCOption {
-	return func(o *GRPCOptions) {
-		o.prefix = strings.Trim(strings.TrimSpace(prefix), ".")
+// NewGRPCOptions is for creating an unauthenticated, unauthorized, insecure port.
+func NewGRPCOptions() *GRPCOptions {
+	return &GRPCOptions{
+		Network: "tcp",
+		Addr:    "0.0.0.0:39090",
+		Timeout: 30 * time.Second,
 	}
 }
 
-// WithGRPCListenUsage overrides the help text for the endpoint flag.
-func WithGRPCListenUsage(usage string) GRPCOption {
-	return func(o *GRPCOptions) {
-		o.listenUsage = usage
-	}
-}
+// Validate is used to parse and validate the parameters entered by the user at
+// the command line when the program starts.
+func (o *GRPCOptions) Validate() []error {
+	var errors []error
 
-var (
-	_ app.FlagSetOptions   = (*GRPCOptions)(nil)
-	_ app.OptionsCompleter = (*GRPCOptions)(nil)
-)
-
-// NewGRPCOptions returns a GRPCOptions populated with safe defaults.
-func NewGRPCOptions(defaultEndpoint string, opts ...GRPCOption) *GRPCOptions {
-	o := &GRPCOptions{
-		Endpoint:        defaultEndpoint,
-		ShutdownTimeout: DefaultGRPCShutdownTimeout,
-		prefix:          "grpc",
-		listenUsage:     "gRPC listen endpoint (unix:///... or host:port)",
-	}
-	for _, opt := range opts {
-		if opt != nil {
-			opt(o)
+	// Yuling addition: ylet serves Node API v1 on a Unix domain socket.
+	if o.Network == "unix" {
+		if !filepath.IsAbs(o.Addr) {
+			errors = append(errors, fmt.Errorf("%q is not an absolute unix socket path", o.Addr))
 		}
+		return errors
 	}
-	return o
+
+	if err := ValidateAddress(o.Addr); err != nil {
+		errors = append(errors, err)
+	}
+
+	return errors
 }
 
-func (o *GRPCOptions) flagName(field string) string {
-	if o.prefix == "" {
-		return field
-	}
-	return o.prefix + "." + field
-}
-
-// AddFlags binds dotted gRPC server flags onto fs.
-func (o *GRPCOptions) AddFlags(fs *pflag.FlagSet) {
-	fs.StringVar(&o.Endpoint, o.flagName("endpoint"), o.Endpoint, o.listenUsage)
-	fs.DurationVar(&o.ShutdownTimeout, o.flagName("shutdown-timeout"), o.ShutdownTimeout, "Graceful gRPC shutdown timeout")
-}
-
-// Complete normalizes parsed gRPC options.
-func (o *GRPCOptions) Complete() error {
-	o.Endpoint = strings.TrimSpace(o.Endpoint)
-	return nil
-}
-
-// Validate checks that all gRPC options are well-formed.
-func (o *GRPCOptions) Validate() error {
-	var errs []error
-	if o.Endpoint == "" {
-		errs = append(errs, fmt.Errorf("--%s must not be empty", o.flagName("endpoint")))
-	}
-	if o.ShutdownTimeout <= 0 {
-		errs = append(errs, fmt.Errorf("--%s must be positive", o.flagName("shutdown-timeout")))
-	}
-	return errors.Join(errs...)
+// AddFlags adds flags related to features for a specific api server to the
+// specified FlagSet.
+func (o *GRPCOptions) AddFlags(fs *pflag.FlagSet, fullPrefix string) {
+	fs.StringVar(&o.Network, fullPrefix+".network", o.Network, "Specify the network for the gRPC server.")
+	fs.StringVar(&o.Addr, fullPrefix+".addr", o.Addr, "Specify the gRPC server bind address and port.")
+	fs.DurationVar(&o.Timeout, fullPrefix+".timeout", o.Timeout, "Timeout for server connections.")
 }

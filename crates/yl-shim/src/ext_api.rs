@@ -1,6 +1,6 @@
 //! Intra-node `ttrpc` extension server (`yuling.shim.v1.ShimExtService`) over Unix domain sockets.
 
-use crate::config::{DataLayout, RUNTIME_ID};
+use crate::config::{DataLayout, EXT_PROTOCOL, RUNTIME_ID};
 use crate::probe::{self, run_host_checks};
 use anyhow::{Context, Result, bail};
 use async_trait::async_trait;
@@ -200,7 +200,7 @@ where
         runtime_id = RUNTIME_ID,
         socket = %socket_path.display(),
         data_dir = %layout.root().display(),
-        protocol = "ttrpc/yuling.shim.v1.ShimExtService",
+        protocol = EXT_PROTOCOL,
         "yl-shim extension ttrpc server listening"
     );
 

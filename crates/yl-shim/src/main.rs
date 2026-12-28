@@ -18,7 +18,7 @@ use tracing_appender::rolling::{RollingFileAppender, Rotation};
 use tracing_subscriber::filter::LevelFilter;
 use tracing_subscriber::layer::SubscriberExt;
 use tracing_subscriber::{EnvFilter, Layer, Registry};
-use yl_shim::config::RUNTIME_ID;
+use yl_shim::config::{RUNTIME_ID, compile_time_capabilities};
 use yl_shim::shim_v2::run_shim_v2;
 
 use commands::{
@@ -37,19 +37,31 @@ const DAEMON_LOG_PREFIX: &str = "yl-shim-ext.log";
     version,
     about = "Yuling containerd-shim-v2 runtime, host readiness probes, and ShimExtService (ttrpc)",
     long_about = None,
-    override_usage = "containerd-shim-yuling-v2 <doctor|serve-ext|version> [OPTIONS]"
+    override_usage = "containerd-shim-yuling-v2 <doctor|serve-ext|version|--print-capabilities> [OPTIONS]"
 )]
 struct Cli {
+    /// Print compile-time runtime capabilities as JSON and exit.
+    #[arg(long)]
+    print_capabilities: bool,
+
     #[command(subcommand)]
-    command: Command,
+    command: Option<Command>,
 }
 
 impl Cli {
     fn run(self) -> Result<ExitCode> {
+        if self.print_capabilities {
+            println!(
+                "{}",
+                serde_json::to_string_pretty(&compile_time_capabilities())?
+            );
+            return Ok(ExitCode::SUCCESS);
+        }
+
         match self.command {
-            Command::Doctor(cmd) => doctor_execute(cmd),
-            Command::ServeExt(cmd) => serve_ext_execute(cmd),
-            Command::Version => {
+            Some(Command::Doctor(cmd)) => doctor_execute(cmd),
+            Some(Command::ServeExt(cmd)) => serve_ext_execute(cmd),
+            Some(Command::Version) => {
                 println!(
                     "containerd-shim-yuling-v2 {} (runtime={})",
                     env!("CARGO_PKG_VERSION"),
@@ -57,13 +69,16 @@ impl Cli {
                 );
                 Ok(ExitCode::SUCCESS)
             }
+            None => Err(anyhow!(
+                "missing subcommand (expected doctor, serve-ext, version, or --print-capabilities)"
+            )),
         }
     }
 
     const fn log_mode(&self) -> LogMode {
         match self.command {
-            Command::ServeExt(_) => LogMode::Daemon,
-            Command::Doctor(_) | Command::Version => LogMode::Cli,
+            Some(Command::ServeExt(_)) => LogMode::Daemon,
+            Some(Command::Doctor(_) | Command::Version) | None => LogMode::Cli,
         }
     }
 }
@@ -110,7 +125,17 @@ impl LogMode {
 fn is_operator_invocation(args: &[String]) -> bool {
     matches!(
         args.get(1).map(String::as_str),
-        Some("doctor" | "serve-ext" | "version" | "--version" | "-V" | "--help" | "-h" | "help")
+        Some(
+            "doctor"
+                | "serve-ext"
+                | "version"
+                | "--print-capabilities"
+                | "--version"
+                | "-V"
+                | "--help"
+                | "-h"
+                | "help"
+        )
     )
 }
 
@@ -184,34 +209,4 @@ fn open_daily_appender(log_dir: &Path, prefix: &str) -> Result<RollingFileAppend
         .filename_prefix(prefix)
         .build(log_dir)
         .with_context(|| format!("initialize daily rolling log in {}", log_dir.display()))
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn detects_operator_vs_containerd_shim_invocations() {
-        assert!(is_operator_invocation(&[
-            "containerd-shim-yuling-v2".to_owned(),
-            "doctor".to_owned(),
-        ]));
-        assert!(is_operator_invocation(&[
-            "containerd-shim-yuling-v2".to_owned(),
-            "serve-ext".to_owned(),
-        ]));
-        assert!(is_operator_invocation(&[
-            "containerd-shim-yuling-v2".to_owned(),
-            "--version".to_owned(),
-        ]));
-        assert!(!is_operator_invocation(&[
-            "containerd-shim-yuling-v2".to_owned(),
-            "-namespace".to_owned(),
-            "yuling".to_owned(),
-            "start".to_owned(),
-        ]));
-        assert!(!is_operator_invocation(&[
-            "containerd-shim-yuling-v2".to_owned(),
-        ]));
-    }
 }

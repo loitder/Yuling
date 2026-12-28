@@ -9,12 +9,14 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/loitder/yuling/internal/nodeclient"
 	"github.com/loitder/yuling/internal/ylet"
 	yletruntime "github.com/loitder/yuling/internal/ylet/runtime"
 	"github.com/loitder/yuling/pkg/app"
 	pkgoptions "github.com/loitder/yuling/pkg/options"
 )
+
+// DefaultGRPCAddr is the default TCP bind address for ylet's Node API v1 gRPC server.
+const DefaultGRPCAddr = "127.0.0.1:9090"
 
 var (
 	_ pkgoptions.IOptions = (*NodeOptions)(nil)
@@ -75,7 +77,7 @@ func NewClusterOptions() *ClusterOptions {
 
 // AddFlags binds dotted cluster registration flags onto fs using fullPrefix.
 func (o *ClusterOptions) AddFlags(fs *pflag.FlagSet, fullPrefix string) {
-	fs.StringVar(&o.MasterEndpoint, fullPrefix+".master-endpoint", o.MasterEndpoint, "Optional yl-master ClusterService gRPC endpoint (host:port or unix:///...) for active node registration & heartbeats.")
+	fs.StringVar(&o.MasterEndpoint, fullPrefix+".master-endpoint", o.MasterEndpoint, "Optional yl-master ClusterService gRPC endpoint (host:port) for active node registration & heartbeats.")
 }
 
 // Complete normalizes cluster options.
@@ -147,8 +149,7 @@ var (
 // NewServerOptions returns a ServerOptions instance populated with subsystem defaults.
 func NewServerOptions() *ServerOptions {
 	grpcOpts := pkgoptions.NewGRPCOptions()
-	grpcOpts.Network = "unix"
-	grpcOpts.Addr = nodeclient.DefaultSocket
+	grpcOpts.Addr = DefaultGRPCAddr
 
 	return &ServerOptions{
 		Node:    NewNodeOptions(),

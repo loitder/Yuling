@@ -2,8 +2,6 @@ package registrar_test
 
 import (
 	"context"
-	"os"
-	"path/filepath"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -22,14 +20,6 @@ import (
 )
 
 func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
-	dir, err := os.MkdirTemp("/tmp", "yl-reg-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	clusterSock := filepath.Join(dir, "cluster.sock")
-
 	ds := memory.NewStore(5 * time.Second)
 	b, err := masterbiz.NewBiz(ds, masterbiz.Config{
 		HeartbeatInterval: 1 * time.Second,
@@ -46,8 +36,8 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	}
 	clusterSrv, err := pkgserver.NewGRPCServer(
 		&options.GRPCOptions{
-			Network: "unix",
-			Addr:    clusterSock,
+			Network: "tcp",
+			Addr:    "127.0.0.1:0",
 			Timeout: 5 * time.Second,
 		},
 		grpcx.DefaultServerOptions(),
@@ -58,15 +48,16 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewGRPCServer: %v", err)
 	}
-	if _, err := clusterSrv.Listen(); err != nil {
-		t.Fatalf("clusterSrv.Listen: %v", err)
-	}
 
-	srvCtx, srvCancel := context.WithCancel(t.Context())
-	srvDone := make(chan error, 1)
-	go func() { srvDone <- pkgserver.Serve(srvCtx, clusterSrv) }()
+	srvDone := make(chan struct{})
+	go func() {
+		defer close(srvDone)
+		clusterSrv.RunOrDie()
+	}()
 	t.Cleanup(func() {
-		srvCancel()
+		stopCtx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+		defer cancel()
+		clusterSrv.GracefulStop(stopCtx)
 		<-srvDone
 	})
 
@@ -74,9 +65,9 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	activeSandboxes.Store(2)
 
 	reg, err := registrar.New(registrar.Config{
-		MasterEndpoint:    "unix://" + clusterSock,
+		MasterEndpoint:    clusterSrv.Addr().String(),
 		NodeID:            "node-alpha",
-		AdvertiseEndpoint: "unix:///tmp/node-alpha.sock",
+		AdvertiseEndpoint: "127.0.0.1:19090",
 		DataDir:           "/var/lib/yuling",
 		RetryInterval:     100 * time.Millisecond,
 		Snapshot: func(context.Context) registrar.NodeSnapshot {

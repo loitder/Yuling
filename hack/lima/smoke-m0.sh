@@ -11,7 +11,7 @@ DATA_DIR=${YULING_DATA_DIR:-/var/lib/yuling}
 CONTAINERD_SOCK=${YULING_CONTAINERD_SOCKET:-/run/containerd/containerd.sock}
 WORK_DIR=$(mktemp -d /tmp/yuling-m05-smoke.XXXXXX)
 SHIM_SOCK="$WORK_DIR/yl-shim.sock"
-NODE_SOCK="$WORK_DIR/ylet.sock"
+NODE_GRPC_ADDR="127.0.0.1:19090"
 HTTP_ADDR="127.0.0.1:18089"
 CLUSTER_GRPC_ADDR="127.0.0.1:19089"
 NODE_ID="yuling-dev-1"
@@ -64,13 +64,13 @@ for _ in {1..50}; do
 done
 [[ -S "$SHIM_SOCK" ]] || { cat "$WORK_DIR/yl-shim.log" >&2; echo "yl-shim ttrpc socket did not appear" >&2; exit 1; }
 
-echo "[4/6] Starting Go ylet ($NODE_ID) with active registration & heartbeat to $CLUSTER_GRPC_ADDR..."
+echo "[4/6] Starting Go ylet ($NODE_ID on $NODE_GRPC_ADDR) with active registration & heartbeat to $CLUSTER_GRPC_ADDR..."
 "$BIN_DIR/ylet" \
   --node.id "$NODE_ID" \
   --node.data-dir "$DATA_DIR" \
-  --grpc.network unix \
-  --grpc.addr "$NODE_SOCK" \
-  --node.advertise-endpoint "unix://$NODE_SOCK" \
+  --grpc.network tcp \
+  --grpc.addr "$NODE_GRPC_ADDR" \
+  --node.advertise-endpoint "$NODE_GRPC_ADDR" \
   --cluster.master-endpoint "$CLUSTER_GRPC_ADDR" \
   --runtime.containerd-socket "$CONTAINERD_SOCK" \
   --runtime.shim-ext-socket "unix://$SHIM_SOCK" >"$WORK_DIR/ylet.log" 2>&1 &

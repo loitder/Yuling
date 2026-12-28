@@ -80,7 +80,7 @@ flowchart LR
 | 层级 | 通信双方 | 协议与 IDL | 核心选型理由 |
 | :--- | :--- | :--- | :--- |
 | **Tier 0（北向对外）** | SDK / Agent / `ylctl` → `yl-master` / `yl-proxy` | HTTP/JSON（M3 引入 `api/openapi/e2b-v1.yaml`）+ Streamable MCP + WebSocket/`h2c` | 控制面在 `internal/ylmaster/handler/http` 显式建模 View DTO 与内部 Proto 解耦；数据面 `yl-proxy` 使用原生 `net/http` 直连目标节点，绕过 `ylet` |
-| **Tier 1（集群与插件层）** | `yl-master` (Go) ↔ `ylet` (Go) ↔ 外部插件 | **Protobuf (`proto3`) + 标准 gRPC**（`master/v1`、`node/v1`、`plugin/v1`） | Go↔Go 一等公民；原生支持 UDS 与 mTLS HTTP/2、Server/BiDi Streaming、健康检查与 `pkg/grpcx` 统一拦截器链 |
+| **Tier 1（集群与插件层）** | `yl-master` (Go) ↔ `ylet` (Go) ↔ 外部插件 | **Protobuf (`proto3`) + 标准 gRPC**（`master/v1`、`node/v1`、`plugin/v1`） | Go↔Go 一等公民；原生支持 TCP / mTLS HTTP/2、Server/BiDi Streaming、健康检查与 `pkg/grpcx` 统一拦截器链 |
 | **Tier 2（节点运行时层）** | `containerd` / `ylet` (Go) ↔ `yl-shim` (Rust) | **Protobuf (`proto3`) + `ttrpc` over UDS**（`shim/v1/shim_ext.proto`） | **唯一 Go↔Rust 跨语言契约**；与 `containerd-shim-v2` 复用同一套极简 `ttrpc` 栈，彻底移除 Rust 侧 `tonic`/`hyper`/`h2`，守住单沙箱 `<3 MiB` RSS |
 | **Tier 3（客体带外层）** | `yl-shim` (Rust) ↔ `yl-agent` (Rust) | **共享 crate `crates/yl-proto` + `virtio-vsock` 4B-BE 有界帧** | 两端同构 Rust，天然零双写；避免将 `tokio`/`ttrpc`/HTTP2 引入 Guest PID 1，守住 `~520 KiB` musl 体积与零后台 GC 脏页 |
 
@@ -89,7 +89,7 @@ flowchart LR
 | 维度 | 集群层（`yl-master` ↔ `ylet`）：标准 gRPC | 节点运行时层（`ylet` ↔ `yl-shim`）：`ttrpc` over UDS |
 | :--- | :--- | :--- |
 | **进程密度** | 每台物理机仅 1 个 `ylet` 进程 | 每台物理机可运行 `50–2000` 个 `yl-shim` 进程 |
-| **网络形态** | 跨机 TCP / mTLS HTTP/2（单机支持 UDS） | 纯本机 Unix Domain Socket |
+| **网络形态** | 跨机 / 本机 TCP（mTLS HTTP/2） | 纯本机 Unix Domain Socket |
 | **依赖开销** | `grpc-go` 成熟承载 mTLS、负载均衡与插件生态 | 复用于 `containerd-shim-v2`，零 `tonic`/`hyper`/`h2` 内存开销 |
 | **高频流处理** | 控制面调度与中低频管控流 | 轻量控制握手后可切独立 UDS/`vsock` 字节流直连转发 |
 
@@ -163,7 +163,7 @@ crates/
 | `crates/yl-shim-api/` | 纯生成的 Rust `ttrpc` 绑定 | 任何运行时逻辑或宿主机系统调用 |
 | `crates/yl-shim/src/probe.rs` | 纯 Rust 宿主机领域模型与五项内核探针 | `ttrpc` / `containerd-shim` 传输细节 |
 | `crates/yl-shim/src/ext_api.rs` | `ShimExtService` `ttrpc` 实现、领域到 Proto 的 `From` 转换与 UDS 生命周期 | 复杂内核探针实现 |
-| `internal/nodeclient/` | `ylet` gRPC 客户端、端点安全解析（`unix://`/`grpc://`）、`IsDoctorHealthy` / `CheckStatusBadge` 公共语义 | HTTP 路由或终端打印 |
+| `internal/nodeclient/` | `ylet` TCP gRPC 客户端、端点安全解析（`host:port`/`grpc://`）、`IsDoctorHealthy` / `CheckStatusBadge` 公共语义 | HTTP 路由或终端打印 |
 | `internal/shimclient/` | `yl-shim` `ttrpc` over UDS 客户端与端点解析 | 业务调度逻辑 |
 | `internal/ylmaster/handler/{http,grpc}/` | 北向 HTTP View DTO（`NodeStatus`/`HealthStatus`）、路由、`ClusterService` 适配 | 直接触碰 `store` 或手写监听循环 |
 | `internal/ylctl/cmd/` | CLI 子命令、终端渲染、`--json`（`protojson` 输出）与退出码映射 | 重复定义协议结构体 |

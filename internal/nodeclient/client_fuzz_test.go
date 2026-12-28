@@ -7,11 +7,10 @@ import (
 )
 
 func FuzzParseEndpoint(f *testing.F) {
-	f.Add("/var/lib/yuling/run/ylet.sock")
-	f.Add("unix:///var/lib/yuling/run/ylet.sock")
 	f.Add("grpc://10.0.1.11:9090")
 	f.Add("tcp://127.0.0.1:9090")
 	f.Add("10.0.1.11:9090")
+	f.Add("unix:///tmp/invalid.sock")
 	f.Add("://bad")
 	f.Add("")
 

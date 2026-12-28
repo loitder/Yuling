@@ -15,11 +15,11 @@ import (
 	cmdutil "github.com/loitder/yuling/internal/ylctl/cmd/util"
 )
 
-const doctorExample = `  # Probe the local ylet daemon over its default Unix socket
+const doctorExample = `  # Probe the local ylet daemon on its default TCP gRPC endpoint
   ylctl doctor
 
-  # Probe a specific ylet gRPC socket or TCP endpoint as JSON
-  ylctl doctor --node unix:///var/lib/yuling/run/ylet.sock --json`
+  # Probe a specific ylet gRPC endpoint as JSON
+  ylctl doctor --node 10.0.0.12:9090 --json`
 
 // Options holds flags and runtime dependencies for the doctor command.
 type Options struct {
@@ -46,7 +46,7 @@ func NewCmdDoctor(ioStreams cmdutil.IOStreams) *cobra.Command {
 	cmd := &cobra.Command{
 		Use:     "doctor",
 		Short:   "Query a ylet node daemon directly over Node API v1 (gRPC)",
-		Long:    "Run a direct Node API v1 gRPC doctor check against a ylet node over Unix domain socket or TCP.",
+		Long:    "Run a direct Node API v1 gRPC doctor check against a ylet node over TCP.",
 		Example: doctorExample,
 		Args:    cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
@@ -60,7 +60,7 @@ func NewCmdDoctor(ioStreams cmdutil.IOStreams) *cobra.Command {
 		},
 	}
 
-	cmd.Flags().StringVar(&o.NodeEndpoint, "node", o.NodeEndpoint, "ylet gRPC endpoint (unix:///... or grpc://host:port)")
+	cmd.Flags().StringVar(&o.NodeEndpoint, "node", o.NodeEndpoint, "ylet gRPC endpoint (host:port or grpc://host:port)")
 	cmd.Flags().BoolVar(&o.AsJSON, "json", o.AsJSON, "Emit machine-readable ProtoJSON")
 	cmd.Flags().DurationVar(&o.Timeout, "timeout", o.Timeout, "Request timeout")
 

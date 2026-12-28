@@ -1,6 +1,5 @@
-// Package nodeclient implements a transport-agnostic gRPC client for ylet
-// compute nodes, supporting both local Unix domain sockets (single-host) and
-// TCP/HTTP2 endpoints (multi-node clusters).
+// Package nodeclient implements a TCP gRPC client for ylet compute nodes
+// (Node API v1) and shared endpoint parsing for cluster gRPC addresses.
 package nodeclient
 
 import (
@@ -19,13 +18,8 @@ import (
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 )
 
-const (
-	// DefaultSocket is the default Unix domain socket path served by ylet.
-	DefaultSocket = "/var/lib/yuling/run/ylet.sock"
-
-	// DefaultEndpoint is the default URI used by single-host clients to dial ylet.
-	DefaultEndpoint = "unix://" + DefaultSocket
-)
+// DefaultEndpoint is the default TCP gRPC endpoint served by ylet.
+const DefaultEndpoint = "127.0.0.1:9090"
 
 // Client talks to a single ylet compute node over Node API v1 (gRPC).
 type Client struct {
@@ -35,8 +29,7 @@ type Client struct {
 }
 
 // New constructs a Client targeting a ylet gRPC endpoint such as
-// "unix:///var/lib/yuling/run/ylet.sock", "/var/lib/yuling/run/ylet.sock",
-// "grpc://10.0.0.12:9090", or "10.0.0.12:9090".
+// "10.0.0.12:9090", "grpc://10.0.0.12:9090", or "tcp://10.0.0.12:9090".
 func New(endpoint string) (*Client, error) {
 	normalized, target, err := ParseEndpoint(endpoint)
 	if err != nil {
@@ -58,8 +51,8 @@ func New(endpoint string) (*Client, error) {
 	}, nil
 }
 
-// ParseEndpoint validates and normalizes a gRPC endpoint URI (unix:///abs/path,
-// /abs/path, grpc://host:port, tcp://host:port, or host:port) into its canonical
+// ParseEndpoint validates and normalizes a TCP gRPC endpoint URI
+// (grpc://host:port, tcp://host:port, or host:port) into its canonical
 // display URI and grpc-go dial target.
 func ParseEndpoint(endpoint string) (normalized string, target string, err error) {
 	trimmed := strings.TrimSpace(endpoint)
@@ -68,18 +61,6 @@ func ParseEndpoint(endpoint string) (normalized string, target string, err error
 	}
 	if hasControlRune(trimmed) {
 		return "", "", fmt.Errorf("endpoint %q must not contain control characters", endpoint)
-	}
-
-	if strings.HasPrefix(trimmed, "/") {
-		trimmed = "unix://" + trimmed
-	}
-
-	if strings.HasPrefix(trimmed, "unix://") {
-		sockPath := strings.TrimPrefix(trimmed, "unix://")
-		if sockPath == "" || !strings.HasPrefix(sockPath, "/") {
-			return "", "", fmt.Errorf("unix socket endpoint %q must specify an absolute path", endpoint)
-		}
-		return "unix://" + sockPath, "unix://" + sockPath, nil
 	}
 
 	scheme := "grpc"
@@ -93,7 +74,7 @@ func ParseEndpoint(endpoint string) (normalized string, target string, err error
 		case "grpc", "tcp":
 			scheme = parsed.Scheme
 		default:
-			return "", "", fmt.Errorf("unsupported endpoint scheme %q (expected unix, grpc, or tcp)", parsed.Scheme)
+			return "", "", fmt.Errorf("unsupported endpoint scheme %q (expected grpc or tcp)", parsed.Scheme)
 		}
 		if parsed.User != nil || parsed.Path != "" || parsed.RawQuery != "" || parsed.Fragment != "" {
 			return "", "", fmt.Errorf("endpoint %q must not contain userinfo, path, query, or fragment", endpoint)

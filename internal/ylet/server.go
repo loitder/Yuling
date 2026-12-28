@@ -27,7 +27,7 @@ type Config struct {
 	GRPCOptions *options.GRPCOptions
 
 	NodeID            string
-	AdvertiseEndpoint string // defaults to the Node API v1 listen endpoint
+	AdvertiseEndpoint string // defaults to GRPCOptions.Addr
 	DataDir           string
 	SkipPreflight     bool
 
@@ -38,17 +38,18 @@ type Config struct {
 	ShimExtSocket    string // optional; preferred over ShimBinary when set
 }
 
-// Server runs the Node API v1 gRPC server, preflight checks, and optional
-// master registration.
+// Server runs the Node API v1 gRPC server and optional master registrar.
 type Server struct {
-	biz           biz.IBiz
-	skipPreflight bool
-	grpcSrv       *pkgserver.GRPCServer
-	reg           *registrar.Registrar
+	biz     biz.IBiz
+	grpcSrv *pkgserver.GRPCServer
+	reg     *registrar.Registrar
 }
 
-// NewServer wires ylet layers (runtime -> biz -> handler/grpc + registrar) onto pkg/server.
-func (c *Config) NewServer() (*Server, error) {
+// NewServer runs preflight checks and wires ylet layers (runtime -> biz ->
+// handler/grpc + registrar) onto pkg/server. Because NewGRPCServer binds the
+// TCP listener before returning, Run can immediately start master registration
+// without racing listener creation.
+func (c *Config) NewServer(ctx context.Context) (_ *Server, err error) {
 	if c.GRPCOptions == nil {
 		return nil, errors.New("ylet: GRPCOptions must not be nil")
 	}
@@ -64,35 +65,30 @@ func (c *Config) NewServer() (*Server, error) {
 		return nil, fmt.Errorf("create ylet biz: %w", err)
 	}
 
-	nodeHandler, err := grpchandler.NewHandler(b)
-	if err != nil {
-		return nil, fmt.Errorf("create Node API v1 gRPC handler: %w", err)
+	report := b.Node().Doctor(ctx)
+	for _, item := range report.GetChecks() {
+		slog.Info("preflight check", "status", nodeclient.CheckStatusBadge(item.GetStatus()), "check", item.GetName(), "detail", item.GetDetail())
 	}
-	grpcSrv, err := pkgserver.NewGRPCServer(c.GRPCOptions, grpcx.DefaultServerOptions(), func(reg grpc.ServiceRegistrar) {
-		nodev1.RegisterNodeServiceServer(reg, nodeHandler)
-	})
-	if err != nil {
-		return nil, fmt.Errorf("create Node API v1 gRPC server: %w", err)
-	}
-
-	s := &Server{
-		biz:           b,
-		skipPreflight: c.SkipPreflight,
-		grpcSrv:       grpcSrv,
+	if !c.SkipPreflight && !nodeclient.IsDoctorHealthy(report) {
+		return nil, fmt.Errorf(
+			"host/runtime preflight checks failed against %s; fix readiness issues or pass --node.skip-preflight",
+			b.Node().DataDir(),
+		)
 	}
 
+	var reg *registrar.Registrar
 	if c.MasterEndpoint != "" {
 		advertise := c.AdvertiseEndpoint
 		if advertise == "" {
-			advertise = listenEndpoint(c.GRPCOptions)
+			advertise = c.GRPCOptions.Addr
 		}
-		s.reg, err = registrar.New(registrar.Config{
+		reg, err = registrar.New(registrar.Config{
 			MasterEndpoint:    c.MasterEndpoint,
 			NodeID:            c.NodeID,
 			AdvertiseEndpoint: advertise,
 			DataDir:           c.DataDir,
-			Snapshot: func(ctx context.Context) registrar.NodeSnapshot {
-				info := b.Node().Info(ctx)
+			Snapshot: func(snapCtx context.Context) registrar.NodeSnapshot {
+				info := b.Node().Info(snapCtx)
 				return registrar.NodeSnapshot{
 					OS:              info.GetOs(),
 					Arch:            info.GetArch(),
@@ -104,57 +100,57 @@ func (c *Config) NewServer() (*Server, error) {
 		if err != nil {
 			return nil, fmt.Errorf("create master registrar: %w", err)
 		}
+		defer func() {
+			if err != nil {
+				_ = reg.Close()
+			}
+		}()
 	}
 
-	return s, nil
+	nodeHandler, err := grpchandler.NewHandler(b)
+	if err != nil {
+		return nil, fmt.Errorf("create Node API v1 gRPC handler: %w", err)
+	}
+	grpcSrv, err := pkgserver.NewGRPCServer(c.GRPCOptions, grpcx.DefaultServerOptions(), func(reg grpc.ServiceRegistrar) {
+		nodev1.RegisterNodeServiceServer(reg, nodeHandler)
+	})
+	if err != nil {
+		return nil, fmt.Errorf("create Node API v1 gRPC server: %w", err)
+	}
+
+	return &Server{
+		biz:     b,
+		grpcSrv: grpcSrv,
+		reg:     reg,
+	}, nil
 }
 
-// Run executes preflight checks, binds the Node API v1 listener, starts
-// optional master registration, and serves until ctx is canceled.
+// Run serves Node API v1 gRPC and optional master registration until ctx is
+// canceled, then deregisters and drains active RPCs gracefully.
 func (s *Server) Run(ctx context.Context) error {
 	if s.reg != nil {
 		defer func() { _ = s.reg.Close() }()
 	}
 
-	report := s.biz.Node().Doctor(ctx)
-	for _, item := range report.GetChecks() {
-		slog.Info("preflight check", "status", nodeclient.CheckStatusBadge(item.GetStatus()), "check", item.GetName(), "detail", item.GetDetail())
-	}
-	if !s.skipPreflight && !nodeclient.IsDoctorHealthy(report) {
-		return fmt.Errorf(
-			"host/runtime preflight checks failed against %s; fix readiness issues or pass --node.skip-preflight",
-			s.biz.Node().DataDir(),
-		)
-	}
+	go s.grpcSrv.RunOrDie()
 
-	// Bind before registering so yl-master's immediate callbacks (e.g.
-	// RunNodeDoctor) never race socket creation.
-	if _, err := s.grpcSrv.Listen(); err != nil {
-		return fmt.Errorf("listen Node API v1: %w", err)
-	}
-
-	runCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-
-	var wg sync.WaitGroup
+	var regWG sync.WaitGroup
 	if s.reg != nil {
-		wg.Add(1)
+		regWG.Add(1)
 		go func() {
-			defer wg.Done()
-			s.reg.Run(runCtx)
+			defer regWG.Done()
+			s.reg.Run(ctx)
 		}()
 	}
 
-	err := pkgserver.Serve(runCtx, s.grpcSrv)
-	cancel()
-	wg.Wait()
-	return err
-}
+	<-ctx.Done()
 
-// listenEndpoint returns the dial endpoint for a Node API v1 listener.
-func listenEndpoint(o *options.GRPCOptions) string {
-	if o.Network == "unix" {
-		return "unix://" + o.Addr
-	}
-	return o.Addr
+	// Wait for best-effort DeregisterNode before draining gRPC so any final
+	// control-plane requests complete cleanly.
+	regWG.Wait()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), pkgserver.DefaultShutdownTimeout)
+	defer cancel()
+	s.grpcSrv.GracefulStop(shutdownCtx)
+	return nil
 }

@@ -3,7 +3,10 @@ package server
 import (
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
+	"net"
+	"os"
 
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/health"
@@ -12,20 +15,18 @@ import (
 	"github.com/loitder/yuling/pkg/options"
 )
 
-var (
-	_ Server    = (*GRPCServer)(nil)
-	_ preBinder = (*GRPCServer)(nil)
-)
+var _ Server = (*GRPCServer)(nil)
 
-// GRPCServer wraps a google.golang.org/grpc.Server configured via options.GRPCOptions.
+// GRPCServer wraps a google.golang.org/grpc.Server and its bound net.Listener,
+// modeled after github.com/onexstack/onexstack/pkg/server.
 type GRPCServer struct {
-	listener
 	srv          *grpc.Server
+	lis          net.Listener
 	healthServer *health.Server
 }
 
-// NewGRPCServer constructs a GRPCServer, invokes register to attach business
-// gRPC services, and registers grpc_health_v1.
+// NewGRPCServer binds the configured listener, constructs a grpc.Server,
+// invokes register to attach business services, and registers grpc_health_v1.
 func NewGRPCServer(
 	opts *options.GRPCOptions,
 	serverOpts []grpc.ServerOption,
@@ -36,6 +37,11 @@ func NewGRPCServer(
 	}
 	if register == nil {
 		return nil, errors.New("server: gRPC service registrar callback must not be nil")
+	}
+
+	lis, err := net.Listen(opts.Network, opts.Addr)
+	if err != nil {
+		return nil, fmt.Errorf("listen %s %s: %w", opts.Network, opts.Addr, err)
 	}
 
 	if opts.Timeout > 0 {
@@ -49,36 +55,32 @@ func NewGRPCServer(
 	grpc_health_v1.RegisterHealthServer(grpcsrv, healthServer)
 
 	return &GRPCServer{
-		listener:     listener{network: opts.Network, addr: opts.Addr},
 		srv:          grpcsrv,
+		lis:          lis,
 		healthServer: healthServer,
 	}, nil
 }
 
-// Run binds the listener if not already bound and serves gRPC requests until
-// GracefulStop is called or an unrecoverable error occurs.
-func (s *GRPCServer) Run() error {
-	ln, err := s.take()
-	if err != nil || ln == nil {
-		return err
-	}
-	defer func() { _ = ln.Close() }()
+// Addr returns the bound listener address.
+func (s *GRPCServer) Addr() net.Addr {
+	return s.lis.Addr()
+}
 
-	slog.Info("starting gRPC server", "addr", ln.display)
-	if err := s.srv.Serve(ln); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
-		return err
+// RunOrDie starts serving gRPC requests on the bound listener, exiting the
+// process on any unrecoverable error.
+func (s *GRPCServer) RunOrDie() {
+	slog.Info("starting gRPC server", "addr", s.lis.Addr().String())
+	if err := s.srv.Serve(s.lis); err != nil && !errors.Is(err, grpc.ErrServerStopped) {
+		slog.Error("gRPC server exited with error", "addr", s.lis.Addr().String(), "err", err)
+		os.Exit(1)
 	}
-	return nil
 }
 
 // GracefulStop marks health status NOT_SERVING and drains active RPCs, falling
 // back to a hard Stop if ctx expires before draining completes.
-func (s *GRPCServer) GracefulStop(ctx context.Context) error {
+func (s *GRPCServer) GracefulStop(ctx context.Context) {
+	slog.Info("gracefully stopping gRPC server", "addr", s.lis.Addr().String())
 	s.healthServer.Shutdown()
-	if !s.stop() {
-		s.srv.Stop()
-		return nil
-	}
 
 	done := make(chan struct{})
 	go func() {
@@ -88,11 +90,9 @@ func (s *GRPCServer) GracefulStop(ctx context.Context) error {
 
 	select {
 	case <-done:
-		return nil
 	case <-ctx.Done():
-		slog.Warn("gRPC graceful stop timed out, forcing stop", "err", ctx.Err())
+		slog.Warn("gRPC graceful stop timed out, forcing stop", "addr", s.lis.Addr().String(), "err", ctx.Err())
 		s.srv.Stop()
 		<-done
-		return ctx.Err()
 	}
 }

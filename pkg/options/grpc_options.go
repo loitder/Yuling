@@ -1,8 +1,6 @@
 package options
 
 import (
-	"fmt"
-	"path/filepath"
 	"time"
 
 	"github.com/spf13/pflag"
@@ -12,10 +10,10 @@ var _ IOptions = (*GRPCOptions)(nil)
 
 // GRPCOptions are for creating an unauthenticated, unauthorized, insecure port.
 type GRPCOptions struct {
-	// Network with server network ("tcp" or "unix").
+	// Network with server network.
 	Network string `json:"network" mapstructure:"network"`
 
-	// Address with server address (ip:port, or an absolute socket path for "unix").
+	// Address with server address.
 	Addr string `json:"addr" mapstructure:"addr"`
 
 	// Timeout with server timeout.
@@ -35,14 +33,6 @@ func NewGRPCOptions() *GRPCOptions {
 // the command line when the program starts.
 func (o *GRPCOptions) Validate() []error {
 	var errors []error
-
-	// Yuling addition: ylet serves Node API v1 on a Unix domain socket.
-	if o.Network == "unix" {
-		if !filepath.IsAbs(o.Addr) {
-			errors = append(errors, fmt.Errorf("%q is not an absolute unix socket path", o.Addr))
-		}
-		return errors
-	}
 
 	if err := ValidateAddress(o.Addr); err != nil {
 		errors = append(errors, err)

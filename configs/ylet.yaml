@@ -12,13 +12,13 @@
 
 node:
   id: yuling-node-1
-  advertise-endpoint: unix:///var/lib/yuling/run/ylet.sock
+  advertise-endpoint: 127.0.0.1:9090
   data-dir: /var/lib/yuling
   skip-preflight: false
 
 grpc:
-  network: unix
-  addr: /var/lib/yuling/run/ylet.sock
+  network: tcp
+  addr: 127.0.0.1:9090
   timeout: 30s
 
 cluster:

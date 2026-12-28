@@ -5,6 +5,7 @@ package ylmaster
 import (
 	"context"
 	"fmt"
+	"sync"
 
 	"google.golang.org/grpc"
 
@@ -59,10 +60,7 @@ func (c *Config) NewServer() (_ *Server, err error) {
 	if err != nil {
 		return nil, fmt.Errorf("create northbound HTTP handler: %w", err)
 	}
-	httpSrv, err := pkgserver.NewHTTPServer(c.HTTPOptions, httpHandler)
-	if err != nil {
-		return nil, fmt.Errorf("create northbound HTTP server: %w", err)
-	}
+	httpSrv := pkgserver.NewHTTPServer(c.HTTPOptions, httpHandler)
 
 	clusterHandler, err := grpchandler.NewHandler(b)
 	if err != nil {
@@ -83,8 +81,26 @@ func (c *Config) NewServer() (_ *Server, err error) {
 }
 
 // Run serves northbound HTTP and ClusterService gRPC concurrently until ctx is
-// canceled or either server exits, then drains both.
+// canceled, then drains both servers gracefully.
 func (s *Server) Run(ctx context.Context) error {
 	defer func() { _ = s.biz.Close() }()
-	return pkgserver.Serve(ctx, s.httpSrv, s.grpcSrv)
+
+	go s.httpSrv.RunOrDie()
+	go s.grpcSrv.RunOrDie()
+
+	<-ctx.Done()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), pkgserver.DefaultShutdownTimeout)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for _, srv := range []pkgserver.Server{s.grpcSrv, s.httpSrv} {
+		wg.Add(1)
+		go func(child pkgserver.Server) {
+			defer wg.Done()
+			child.GracefulStop(shutdownCtx)
+		}(srv)
+	}
+	wg.Wait()
+	return nil
 }

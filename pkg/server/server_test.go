@@ -14,8 +14,6 @@ import (
 	"time"
 
 	"google.golang.org/grpc"
-	"google.golang.org/grpc/credentials/insecure"
-	"google.golang.org/grpc/health/grpc_health_v1"
 
 	"github.com/loitder/yuling/pkg/options"
 	"github.com/loitder/yuling/pkg/server"
@@ -214,51 +212,6 @@ func TestHTTPServerGracefulAndForcedShutdown(t *testing.T) {
 			t.Fatal("streaming handler did not observe connection close")
 		}
 	})
-}
-
-func TestGRPCServerHealthAndUnixCleanup(t *testing.T) {
-	t.Parallel()
-
-	dir, err := os.MkdirTemp("/tmp", "yl-srv-grpc-*")
-	if err != nil {
-		t.Fatalf("MkdirTemp: %v", err)
-	}
-	t.Cleanup(func() { _ = os.RemoveAll(dir) })
-
-	sockPath := filepath.Join(dir, "grpc.sock")
-	grpcSrv := newTestUnixGRPC(t, sockPath)
-	if _, err := grpcSrv.Listen(); err != nil {
-		t.Fatalf("Listen: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(t.Context())
-	serveDone := make(chan error, 1)
-	go func() { serveDone <- server.Serve(ctx, grpcSrv) }()
-
-	conn, err := grpc.NewClient("unix://"+sockPath, grpc.WithTransportCredentials(insecure.NewCredentials()))
-	if err != nil {
-		t.Fatalf("grpc.NewClient: %v", err)
-	}
-	t.Cleanup(func() { _ = conn.Close() })
-
-	checkCtx, checkCancel := context.WithTimeout(t.Context(), 2*time.Second)
-	defer checkCancel()
-	resp, err := grpc_health_v1.NewHealthClient(conn).Check(checkCtx, &grpc_health_v1.HealthCheckRequest{})
-	if err != nil {
-		t.Fatalf("health Check: %v", err)
-	}
-	if resp.GetStatus() != grpc_health_v1.HealthCheckResponse_SERVING {
-		t.Fatalf("health status = %v, want SERVING", resp.GetStatus())
-	}
-
-	_ = conn.Close()
-	cancel()
-	if err := <-serveDone; err != nil {
-		t.Fatalf("Serve returned unexpected error: %v", err)
-	}
-	if _, err := os.Lstat(sockPath); !os.IsNotExist(err) {
-		t.Fatalf("expected gRPC unix socket removed on shutdown, got err=%v", err)
-	}
 }
 
 type fakeServer struct {

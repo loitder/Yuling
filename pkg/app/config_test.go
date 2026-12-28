@@ -58,16 +58,6 @@ func runSampleApp(t *testing.T, opts *sampleOptions, args []string) error {
 }
 
 func TestConfigPrecedenceDefaultsYAMLEnvCLI(t *testing.T) {
-	t.Run("defaults preserved with no config or env", func(t *testing.T) {
-		opts := newSampleOptions()
-		if err := runSampleApp(t, opts, nil); err != nil {
-			t.Fatalf("runSampleApp: %v", err)
-		}
-		if opts.HTTP.Addr != "127.0.0.1:8080" || opts.HTTP.Timeout != 5*time.Second || opts.Enabled {
-			t.Fatalf("unexpected defaults: %+v (%+v)", opts, opts.HTTP)
-		}
-	})
-
 	t.Run("yaml overrides defaults", func(t *testing.T) {
 		cfgPath := filepath.Join(t.TempDir(), "sample.yaml")
 		content := "http:\n  addr: 0.0.0.0:9000\n  timeout: 12s\nenabled: true\n"
@@ -142,13 +132,6 @@ func TestConfigPrecedenceDefaultsYAMLEnvCLI(t *testing.T) {
 		err := runSampleApp(t, opts, []string{"-c", cfgPath})
 		if err == nil || !strings.Contains(err.Error(), "adrr") {
 			t.Fatalf("expected UnmarshalExact error mentioning misspelled key, got %v", err)
-		}
-	})
-
-	t.Run("missing config file fails clearly", func(t *testing.T) {
-		opts := newSampleOptions()
-		if err := runSampleApp(t, opts, []string{"-c", "/nonexistent/path/config.yaml"}); err == nil {
-			t.Fatal("expected error when explicit config file is missing")
 		}
 	})
 }

@@ -16,12 +16,6 @@ type OptionsCompleter interface {
 	Complete() error
 }
 
-// FlagSetOptions binds flags onto a single flat pflag.FlagSet and validates them.
-type FlagSetOptions interface {
-	AddFlags(fs *pflag.FlagSet)
-	OptionsValidator
-}
-
 // NamedFlagSet groups related CLI flags under a section heading in help output.
 type NamedFlagSet struct {
 	Name string

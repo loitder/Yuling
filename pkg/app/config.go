@@ -23,7 +23,7 @@ func normalizeEnvPrefix(name string) string {
 // convention (e.g. --http.addr matching YAML http.addr and env PREFIX_HTTP_ADDR),
 // BindPFlag handles CLI > Env > YAML > Default precedence natively.
 func (a *App) loadConfig(cmd *cobra.Command) error {
-	if a.noConfig || a.options == nil {
+	if a.options == nil {
 		return nil
 	}
 

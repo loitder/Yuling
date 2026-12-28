@@ -33,12 +33,9 @@ type App struct {
 	run         RunFunc
 	cmd         *cobra.Command
 	args        cobra.PositionalArgs
-	options     any
+	options     NamedFlagSetOptions
 
-	noVersion bool
-	noConfig  bool
 	envPrefix string
-	silence   bool
 	signals   []os.Signal
 	out       io.Writer
 	errOut    io.Writer
@@ -54,9 +51,9 @@ func WithDescription(desc string) Option {
 	}
 }
 
-// WithOptions attaches an options struct implementing FlagSetOptions or
-// NamedFlagSetOptions (and optionally OptionsCompleter).
-func WithOptions(opts any) Option {
+// WithOptions attaches a daemon options struct implementing NamedFlagSetOptions
+// (and optionally OptionsCompleter).
+func WithOptions(opts NamedFlagSetOptions) Option {
 	return func(a *App) {
 		a.options = opts
 	}
@@ -66,13 +63,6 @@ func WithOptions(opts any) Option {
 func WithRunFunc(run RunFunc) Option {
 	return func(a *App) {
 		a.run = run
-	}
-}
-
-// WithValidArgs sets a custom Cobra positional argument validator.
-func WithValidArgs(args cobra.PositionalArgs) Option {
-	return func(a *App) {
-		a.args = args
 	}
 }
 
@@ -88,42 +78,6 @@ func WithDefaultValidArgs() Option {
 			}
 			return nil
 		}
-	}
-}
-
-// WithNoVersion disables the built-in --version flag.
-func WithNoVersion() Option {
-	return func(a *App) {
-		a.noVersion = true
-	}
-}
-
-// WithNoConfig disables the built-in -c/--config YAML loader and env bindings.
-func WithNoConfig() Option {
-	return func(a *App) {
-		a.noConfig = true
-	}
-}
-
-// WithEnvPrefix overrides the environment variable prefix used by the config
-// loader (defaults to the uppercased binary name, e.g. "yl-master" -> "YL_MASTER").
-func WithEnvPrefix(prefix string) Option {
-	return func(a *App) {
-		a.envPrefix = normalizeEnvPrefix(prefix)
-	}
-}
-
-// WithSilence suppresses auxiliary startup output.
-func WithSilence() Option {
-	return func(a *App) {
-		a.silence = true
-	}
-}
-
-// WithSignals overrides the OS signals that cancel the run context.
-func WithSignals(sigs ...os.Signal) Option {
-	return func(a *App) {
-		a.signals = sigs
 	}
 }
 
@@ -200,39 +154,22 @@ func (a *App) buildCommand() {
 	cmd.SetErr(a.errOut)
 	cmd.Flags().SortFlags = true
 
-	var namedFlagSets NamedFlagSets
-	hasNamedSections := false
-
-	switch o := a.options.(type) {
-	case NamedFlagSetOptions:
-		namedFlagSets = o.Flags()
-		hasNamedSections = true
+	if a.options != nil {
+		namedFlagSets := a.options.Flags()
 		for _, fs := range namedFlagSets.FlagSets {
 			cmd.Flags().AddFlagSet(fs.FlagSet)
 		}
-	case FlagSetOptions:
-		o.AddFlags(cmd.Flags())
-	}
 
-	if hasNamedSections {
 		globalFS := namedFlagSets.FlagSet("global")
-		if !a.noConfig {
-			globalFS.StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
-		}
-		if !a.noVersion {
-			globalFS.BoolVar(&a.showVersion, "version", false, "Print version information and quit")
-		}
+		globalFS.StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
+		globalFS.BoolVar(&a.showVersion, "version", false, "Print version information and quit")
 		globalFS.BoolP("help", "h", false, fmt.Sprintf("Help for %s", a.name))
 		cmd.Flags().AddFlagSet(globalFS)
 
 		setSectionedUsageAndHelp(cmd, namedFlagSets)
 	} else {
-		if !a.noConfig {
-			cmd.Flags().StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
-		}
-		if !a.noVersion {
-			cmd.Flags().BoolVar(&a.showVersion, "version", false, "Print version information and quit")
-		}
+		cmd.Flags().StringVarP(&a.configFile, "config", "c", "", "Path to YAML/JSON/TOML configuration file")
+		cmd.Flags().BoolVar(&a.showVersion, "version", false, "Print version information and quit")
 	}
 
 	a.cmd = cmd
@@ -253,10 +190,8 @@ func (a *App) runCommand(cmd *cobra.Command, _ []string) error {
 				return fmt.Errorf("complete options: %w", err)
 			}
 		}
-		if validator, ok := a.options.(OptionsValidator); ok {
-			if err := validator.Validate(); err != nil {
-				return fmt.Errorf("invalid options: %w", err)
-			}
+		if err := a.options.Validate(); err != nil {
+			return fmt.Errorf("invalid options: %w", err)
 		}
 	}
 

@@ -117,7 +117,7 @@ func (o *ServerOptions) Config() (*ylmaster.Config, error) {
 	return &ylmaster.Config{
 		HTTPOptions:        o.HTTP,
 		ClusterGRPCOptions: o.ClusterGRPC,
-		Master: master.Config{
+		Biz: masterbiz.Config{
 			HeartbeatInterval: o.Lease.HeartbeatInterval,
 			NodeLeaseTTL:      o.Lease.NodeLeaseTTL,
 		},
@@ -143,29 +143,51 @@ func run(opts *options.ServerOptions) app.RunFunc {
 }
 ```
 
-### 3.3 `internal/<svc>/server.go`（复用 `pkg/server` 托管传输层）
+### 3.3 `internal/<svc>/` 三层架构与 `server.go` 装配（对齐 `onex`）
 
-业务子包（如 `internal/apiserver`、`internal/master`）只实现纯 `http.Handler` 或 gRPC Service 接口，不手写 `net.Listen`、Unix Socket 清理或 `GracefulStop` 定时器；由 `internal/<svc>` 统一装配到 `pkg/server`：
+每个常驻服务 `internal/<svc>/` 采用 `onex` 经典单向依赖三层拆分（**严格禁止跨层或反向依赖**）：
+
+```text
+handler/{http,grpc}  ──▶  biz (IBiz / biz/<domain>)  ──▶  store (IStore -> store/memory, store/redis)
+       │                            │                              │
+       └────────────────────────────┴──────────▶ model ◀───────────┘
+```
+
+- **`model/`**：纯领域实体（如 `NodeRecord`、`NodeState`），零传输/存储驱动依赖，消除 `store` 与 `biz` 循环引用。
+- **`store/`（有状态控制面）或 `runtime/`（无状态节点代理）**：定义聚合工厂 `IStore` 与资源接口（如 `NodeStore`）及哨兵错误；具体实现下沉至子包（如 `store/memory/`、`store/redis/`），确保 `biz` 编译期不依赖具体后端。
+- **`biz/`**：定义顶层门面 `IBiz`（如 `Nodes() nodebiz.NodeBiz`），按资源域拆分子包（`biz/node/`、`biz/sandbox/`），承载核心业务规则、租约编排与下游连接池；未来拆分独立 `cmd/yl-api` 时只需向 `handler/http` 注入远程 gRPC 版 `IBiz`。
+- **`handler/{http,grpc}/`**：极薄传输适配层，只负责路由、参数绑定/校验、调用 `biz.IBiz` 与错误/响应编码，不手写 `net.Listen` 或优雅停机逻辑。控制面 HTTP 统一使用 `pkg/httpx`（`Gin` + `RequestID`/`Logger`/`Recovery` 中间件 + `WriteResponse`/`BindJSON`）；所有 gRPC 服务统一在 `pkgserver.NewGRPCServer` 中传入 `pkg/grpcx.DefaultServerOptions()`，业务错误统一返回 `pkg/errorsx.ErrorX` 由框架自动映射到 HTTP 状态码或 gRPC `status.Status`。
+- **`server.go`**：唯一同时持有具体实现层的装配入口，在 `Config.NewServer()` 中自底向上组装 `store/runtime -> biz -> handler -> pkg/server`：
 
 ```go
 type Config struct {
 	HTTPOptions        *options.InsecureServingOptions
 	ClusterGRPCOptions *options.GRPCOptions
-	Master             master.Config
+	Store              store.IStore // 可选注入；默认 memory.NewStore
+	Biz                biz.Config
 }
 
 func (c *Config) NewServer() (_ *Server, err error) {
-	masterSvc, err := master.New(c.Master)
+	ds := c.Store
+	if ds == nil {
+		leaseTTL := c.Biz.NodeLeaseTTL
+		if leaseTTL <= 0 {
+			leaseTTL = biz.DefaultNodeLeaseTTL
+		}
+		ds = memory.NewStore(leaseTTL)
+	}
+
+	b, err := biz.NewBiz(ds, c.Biz)
 	if err != nil {
 		return nil, err
 	}
 	defer func() {
 		if err != nil {
-			_ = masterSvc.Close()
+			_ = b.Close()
 		}
 	}()
 
-	httpHandler, err := apiserver.NewHandler(masterSvc)
+	httpHandler, err := httphandler.NewHandler(b)
 	if err != nil {
 		return nil, err
 	}
@@ -173,25 +195,25 @@ func (c *Config) NewServer() (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	clusterHandler, err := master.NewClusterGRPCHandler(masterSvc)
+	clusterHandler, err := grpchandler.NewHandler(b)
 	if err != nil {
 		return nil, err
 	}
-	grpcSrv, err := pkgserver.NewGRPCServer(c.ClusterGRPCOptions, nil, func(reg grpc.ServiceRegistrar) {
+	grpcSrv, err := pkgserver.NewGRPCServer(c.ClusterGRPCOptions, grpcx.DefaultServerOptions(), func(reg grpc.ServiceRegistrar) {
 		masterv1.RegisterClusterServiceServer(reg, clusterHandler)
 	})
 	if err != nil {
 		return nil, err
 	}
 	return &Server{
-		masterSvc: masterSvc,
-		httpSrv:   httpSrv,
-		grpcSrv:   grpcSrv,
+		biz:     b,
+		httpSrv: httpSrv,
+		grpcSrv: grpcSrv,
 	}, nil
 }
 
 func (s *Server) Run(ctx context.Context) error {
-	defer func() { _ = s.masterSvc.Close() }()
+	defer func() { _ = s.biz.Close() }()
 	return pkgserver.Serve(ctx, s.httpSrv, s.grpcSrv)
 }
 ```

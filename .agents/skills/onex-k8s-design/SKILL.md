@@ -28,12 +28,20 @@ description: >-
 ├── configs/                   # 各守护进程 YAML 配置示例模板（与 ServerOptions 1:1 对齐，单测防漂移）
 ├── pkg/                       # 低耦合、可跨服务复用的基础框架层（对齐 onexstack/pkg）
 │   ├── app/                   # Cobra 应用启动骨架（NamedFlagSets、唯一隔离 Viper 加载、信号上下文）
+│   ├── errorsx/               # 统一跨协议结构化错误模型（HTTP 状态码 <-> gRPC status 双向映射）
+│   ├── grpcx/                 # 通用 gRPC Unary/Stream 拦截器链（Recovery、RequestID、slog、ErrorMapper）
+│   ├── httpx/                 # 控制面 Gin 轻封装（Release 模式、slog 中间件链、统一响应与 BindJSON）
 │   ├── options/               # 通用基础设施子选项（照抄 onexstack：IOptions、InsecureServingOptions、GRPCOptions）
 │   ├── server/                # 通用 HTTP / gRPC 传输层服务（Run/GracefulStop/Listen 与 Serve 编排）
 │   └── version/               # 支持 -ldflags 注入的构建版本信息
 ├── internal/                  # 本仓库私有业务实现与服务组装（零 viper 依赖）
-│   ├── <daemon>/              # 服务端 Config.NewServer() 组装业务 Handler 与 pkg/server
-│   ├── <domain>/              # 纯业务域与协议处理器（http.Handler / gRPC Service / Registry 等）
+│   ├── <daemon>/              # 对齐 onex 三层架构：server.go 装配 handler -> biz -> store/runtime
+│   │   ├── server.go          # Config.NewServer() -> Server.Run(ctx)，装配三层与 pkg/server
+│   │   ├── handler/{http,grpc}/ # 传输层：仅做协议解析、入参校验与响应映射，只依赖 biz.IBiz
+│   │   ├── biz/               # 业务逻辑层：IBiz 聚合接口 + 按领域拆分的子包（如 biz/node/）
+│   │   ├── store/ (或 runtime/) # 存储/驱动层：IStore 工厂接口 + 可插拔实现（如 store/memory/、store/redis/）
+│   │   └── model/             # 纯领域实体模型（无传输与存储驱动依赖，供各层共享防循环导入）
+│   ├── <client>/              # 跨组件复用客户端（如 nodeclient、shimclient）
 │   └── <cli>/cmd/             # 模块化多子命令 Cobra CLI 树（如 ylctl）
 └── cmd/                       # 极薄二进制入口（仅 CLI 绑定与三步启动，严禁堆放业务与监听编排）
     ├── <daemon>/              # main.go -> app/{server.go, options/options.go}
@@ -43,6 +51,7 @@ description: >-
 ### 核心架构不变量
 
 - **严格克制依赖与抽象**：标准库优先（`net/http`、`errors.Join`、`log/slog`、`os/signal`、`testing`）；避免造 `util`/`common`/`helpers` 等杂物包，包名必须表达提供的具体能力。
+- **控制面与数据面框架边界**：控制面 HTTP（`yl-master`）使用 `Gin` + `pkg/httpx` + `pkg/errorsx`（流式端点如 `/mcp` 通过 `gin.WrapH` 挂载标准 `http.Handler`）；内部 gRPC 统一挂载 `pkg/grpcx.DefaultServerOptions()`；高频数据面（`yl-proxy`、`yl-egress`）与 CLI/节点代理（`ylet`、`ylctl`）严禁引入 `Gin`，保持原生 `net/http` 与轻量二进制体积。
 - **全仓唯一 `viper` 入口**：仅 `pkg/app/config.go` 允许引入 `viper`（每次执行独立 `viper.New()` + `BindPFlag` + `UnmarshalExact`），严禁使用全局 `viper` 单例。
 - **直接复用 `pkg/options` + `pkg/server`，拒绝套娃**：
   - 子系统选项实现 `options.IOptions`（`AddFlags(fs, fullPrefix)` + `Validate() []error`），根 `ServerOptions` 实现 `app.NamedFlagSetOptions`；

@@ -1,4 +1,4 @@
-package master
+package node
 
 import (
 	"context"
@@ -57,7 +57,7 @@ func (p *ClientPool) Get(nodeID, endpoint string) (NodeBackend, error) {
 	defer p.mu.Unlock()
 
 	if p.closed {
-		return nil, errors.New("master: node client pool is closed")
+		return nil, errors.New("node biz: client pool is closed")
 	}
 
 	if existing, ok := p.clients[nodeID]; ok {

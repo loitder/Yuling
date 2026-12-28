@@ -13,9 +13,30 @@ import (
 
 	"github.com/spf13/cobra"
 
-	"github.com/loitder/yuling/internal/apiserver"
 	cmdutil "github.com/loitder/yuling/internal/ylctl/cmd/util"
 )
+
+type nodeStatus struct {
+	NodeID            string `json:"node_id"`
+	AdvertiseEndpoint string `json:"advertise_endpoint"`
+	NodeVersion       string `json:"node_version"`
+	OS                string `json:"os"`
+	Arch              string `json:"arch"`
+	DataDir           string `json:"data_dir"`
+	State             string `json:"state"`
+	Healthy           bool   `json:"healthy"`
+	ActiveSandboxes   uint32 `json:"active_sandboxes"`
+	LastHeartbeatAt   string `json:"last_heartbeat_at,omitempty"`
+}
+
+type healthStatus struct {
+	ControlPlaneVersion string       `json:"control_plane_version"`
+	Status              string       `json:"status"`
+	NodesTotal          int          `json:"nodes_total"`
+	NodesReady          int          `json:"nodes_ready"`
+	Nodes               []nodeStatus `json:"nodes"`
+	Error               string       `json:"error,omitempty"`
+}
 
 const statusExample = `  # Query local yl-master control plane health
   ylctl status
@@ -112,7 +133,7 @@ func (o *Options) Run(ctx context.Context) error {
 		return fmt.Errorf("ylctl status: read response: %w", err)
 	}
 
-	var health apiserver.HealthStatus
+	var health healthStatus
 	if err := json.Unmarshal(body, &health); err != nil {
 		return fmt.Errorf("ylctl status: HTTP %d: %s", resp.StatusCode, strings.TrimSpace(string(body)))
 	}

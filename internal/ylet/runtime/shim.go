@@ -1,7 +1,4 @@
-// Package ylet implements the Go compute node orchestrator daemon (aligned with
-// Cubelet), bridging Node API v1 (gRPC) from yl-master to containerd and the
-// Rust yl-shim (containerd-shim-yuling-v2) runtime over ttrpc.
-package ylet
+package runtime
 
 import (
 	"bytes"
@@ -9,50 +6,20 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
-	"runtime"
 	"strings"
-	"time"
-
-	containerd "github.com/containerd/containerd/v2/client"
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 	shimv1 "github.com/loitder/yuling/api/gen/go/yuling/shim/v1"
 	"github.com/loitder/yuling/internal/shimclient"
 )
 
-const (
-	// DefaultDataDir is the root XFS (reflink=1) directory for templates and sandboxes.
-	DefaultDataDir = "/var/lib/yuling"
-
-	// DefaultContainerdSocket is the default Unix domain socket path for containerd.
-	DefaultContainerdSocket = "/run/containerd/containerd.sock"
-
-	// DefaultShimBinary is the containerd-shim-v2 executable for io.containerd.yuling.v2.
-	DefaultShimBinary = "containerd-shim-yuling-v2"
-
-	// DefaultRuntimeName is the containerd RuntimeClass / runtime v2 identifier.
-	DefaultRuntimeName = "io.containerd.yuling.v2"
-
-	// DefaultProbeTimeout bounds individual host and containerd probe invocations.
-	DefaultProbeTimeout = 10 * time.Second
+var (
+	_ HostProber = (*TTRPCProber)(nil)
+	_ ShimProber = (*TTRPCProber)(nil)
+	_ HostProber = (*ExecShimProber)(nil)
+	_ ShimProber = (*ExecShimProber)(nil)
 )
-
-// HostProber executes deep Linux kernel/KVM/XFS/UFFD/TUN checks via Rust yl-shim.
-type HostProber interface {
-	ProbeHost(ctx context.Context, dataDir string) (*shimv1.HostProbeReport, error)
-}
-
-// ContainerdProber verifies local containerd daemon connectivity and version.
-type ContainerdProber interface {
-	CheckContainerd(ctx context.Context) *nodev1.CheckItem
-}
-
-// ShimProber verifies Rust containerd-shim-yuling-v2 readiness.
-type ShimProber interface {
-	CheckShim(ctx context.Context) *nodev1.CheckItem
-}
 
 // TTRPCProber talks to a running Rust yl-shim instance over ttrpc on Unix domain sockets.
 type TTRPCProber struct {
@@ -62,7 +29,7 @@ type TTRPCProber struct {
 // NewTTRPCProber wraps a shimclient.Client as both HostProber and ShimProber.
 func NewTTRPCProber(client *shimclient.Client) (*TTRPCProber, error) {
 	if client == nil {
-		return nil, errors.New("ylet: shimclient must not be nil")
+		return nil, errors.New("runtime: shimclient must not be nil")
 	}
 	return &TTRPCProber{client: client}, nil
 }
@@ -193,73 +160,6 @@ func (p *ExecShimProber) CheckShim(ctx context.Context) *nodev1.CheckItem {
 	}
 }
 
-// ContainerdClientProber probes containerd over its Unix socket using the official
-// containerd v2 Go client SDK.
-type ContainerdClientProber struct {
-	socketPath string
-}
-
-// NewContainerdClientProber creates a ContainerdClientProber targeting socketPath.
-func NewContainerdClientProber(socketPath string) *ContainerdClientProber {
-	trimmed := strings.TrimSpace(socketPath)
-	if trimmed == "" {
-		trimmed = DefaultContainerdSocket
-	}
-	trimmed = strings.TrimPrefix(trimmed, "unix://")
-	return &ContainerdClientProber{socketPath: trimmed}
-}
-
-// CheckContainerd connects to containerd and queries its Version RPC.
-func (p *ContainerdClientProber) CheckContainerd(ctx context.Context) *nodev1.CheckItem {
-	info, err := os.Stat(p.socketPath)
-	if err != nil {
-		return &nodev1.CheckItem{
-			Name:   "containerd",
-			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: fmt.Sprintf("containerd socket %s unavailable: %v", p.socketPath, err),
-		}
-	}
-	if info.Mode()&os.ModeSocket == 0 {
-		return &nodev1.CheckItem{
-			Name:   "containerd",
-			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: fmt.Sprintf("%s is not a Unix domain socket", p.socketPath),
-		}
-	}
-
-	probeCtx, cancel := context.WithTimeout(ctx, DefaultProbeTimeout)
-	defer cancel()
-
-	client, err := containerd.New(p.socketPath, containerd.WithTimeout(DefaultProbeTimeout))
-	if err != nil {
-		return &nodev1.CheckItem{
-			Name:   "containerd",
-			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: fmt.Sprintf("connect containerd at %s: %v", p.socketPath, err),
-		}
-	}
-	defer func() { _ = client.Close() }()
-
-	ver, err := client.Version(probeCtx)
-	if err != nil {
-		return &nodev1.CheckItem{
-			Name:   "containerd",
-			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: fmt.Sprintf("query containerd version at %s: %v", p.socketPath, err),
-		}
-	}
-
-	detail := fmt.Sprintf("containerd %s reachable at %s", ver.Version, p.socketPath)
-	if rev := strings.TrimSpace(ver.Revision); rev != "" {
-		detail = fmt.Sprintf("containerd %s (rev=%s) reachable at %s", ver.Version, rev, p.socketPath)
-	}
-	return &nodev1.CheckItem{
-		Name:   "containerd",
-		Status: nodev1.CheckStatus_CHECK_STATUS_PASS,
-		Detail: detail,
-	}
-}
-
 func parseProbeStatus(s string) shimv1.ProbeStatus {
 	switch strings.ToLower(strings.TrimSpace(s)) {
 	case "pass":
@@ -271,32 +171,4 @@ func parseProbeStatus(s string) shimv1.ProbeStatus {
 	default:
 		return shimv1.ProbeStatus_PROBE_STATUS_UNSPECIFIED
 	}
-}
-
-func mapProbeStatus(status shimv1.ProbeStatus) nodev1.CheckStatus {
-	switch status {
-	case shimv1.ProbeStatus_PROBE_STATUS_PASS:
-		return nodev1.CheckStatus_CHECK_STATUS_PASS
-	case shimv1.ProbeStatus_PROBE_STATUS_WARN:
-		return nodev1.CheckStatus_CHECK_STATUS_WARN
-	case shimv1.ProbeStatus_PROBE_STATUS_FAIL:
-		return nodev1.CheckStatus_CHECK_STATUS_FAIL
-	default:
-		return nodev1.CheckStatus_CHECK_STATUS_UNSPECIFIED
-	}
-}
-
-func canonicalArch(goArch string) string {
-	switch goArch {
-	case "arm64":
-		return "aarch64"
-	case "amd64":
-		return "x86_64"
-	default:
-		return goArch
-	}
-}
-
-func fallbackHostOSArch() (string, string) {
-	return runtime.GOOS, canonicalArch(runtime.GOARCH)
 }

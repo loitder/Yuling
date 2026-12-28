@@ -11,7 +11,6 @@ import (
 	"github.com/spf13/cobra"
 	"google.golang.org/protobuf/encoding/protojson"
 
-	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 	"github.com/loitder/yuling/internal/nodeclient"
 	cmdutil "github.com/loitder/yuling/internal/ylctl/cmd/util"
 )
@@ -128,7 +127,7 @@ func (o *Options) Run(ctx context.Context) error {
 			report.GetDataDir(),
 		)
 		for _, c := range report.GetChecks() {
-			fmt.Fprintf(o.Out, "  [%-4s] %-16s %s\n", checkStatusBadge(c.GetStatus()), c.GetName(), c.GetDetail())
+			fmt.Fprintf(o.Out, "  [%-4s] %-16s %s\n", nodeclient.CheckStatusBadge(c.GetStatus()), c.GetName(), c.GetDetail())
 		}
 	}
 
@@ -136,17 +135,4 @@ func (o *Options) Run(ctx context.Context) error {
 		return cmdutil.NewSilentExitError(2)
 	}
 	return nil
-}
-
-func checkStatusBadge(status nodev1.CheckStatus) string {
-	switch status {
-	case nodev1.CheckStatus_CHECK_STATUS_PASS:
-		return "PASS"
-	case nodev1.CheckStatus_CHECK_STATUS_WARN:
-		return "WARN"
-	case nodev1.CheckStatus_CHECK_STATUS_FAIL:
-		return "FAIL"
-	default:
-		return "UNKN"
-	}
 }

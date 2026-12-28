@@ -2,7 +2,6 @@
 package util
 
 import (
-	"bytes"
 	"io"
 	"os"
 )
@@ -22,16 +21,4 @@ func DefaultIOStreams() IOStreams {
 		Out:    os.Stdout,
 		ErrOut: os.Stderr,
 	}
-}
-
-// NewTestIOStreams returns IOStreams backed by in-memory buffers for testing.
-func NewTestIOStreams() (IOStreams, *bytes.Buffer, *bytes.Buffer) {
-	in := &bytes.Buffer{}
-	out := &bytes.Buffer{}
-	errOut := &bytes.Buffer{}
-	return IOStreams{
-		In:     in,
-		Out:    out,
-		ErrOut: errOut,
-	}, out, errOut
 }

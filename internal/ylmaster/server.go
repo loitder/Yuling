@@ -1,6 +1,5 @@
 // Package ylmaster assembles and runs the yl-master control plane daemon by
-// composing internal/master (ClusterService gRPC + NodeRegistry + ClientPool)
-// and internal/apiserver (northbound HTTP/E2B/MCP gateway) onto pkg/server.
+// wiring the store -> biz -> handler/{http,grpc} layers onto pkg/server.
 package ylmaster
 
 import (
@@ -10,41 +9,53 @@ import (
 	"google.golang.org/grpc"
 
 	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
-	"github.com/loitder/yuling/internal/apiserver"
-	"github.com/loitder/yuling/internal/master"
+	"github.com/loitder/yuling/internal/ylmaster/biz"
+	grpchandler "github.com/loitder/yuling/internal/ylmaster/handler/grpc"
+	httphandler "github.com/loitder/yuling/internal/ylmaster/handler/http"
+	"github.com/loitder/yuling/internal/ylmaster/store"
+	"github.com/loitder/yuling/internal/ylmaster/store/memory"
+	"github.com/loitder/yuling/pkg/grpcx"
 	"github.com/loitder/yuling/pkg/options"
 	pkgserver "github.com/loitder/yuling/pkg/server"
 )
-
-var _ apiserver.MasterService = (*master.Service)(nil)
 
 // Config holds the runtime configuration required to assemble yl-master.
 type Config struct {
 	HTTPOptions        *options.InsecureServingOptions
 	ClusterGRPCOptions *options.GRPCOptions
-	Master             master.Config
+	Store              store.IStore // optional; defaults to in-memory store
+	Biz                biz.Config
 }
 
-// Server coordinates master.Service with the northbound HTTP and ClusterService gRPC servers.
+// Server coordinates the business layer with northbound HTTP and ClusterService gRPC servers.
 type Server struct {
-	masterSvc *master.Service
-	httpSrv   *pkgserver.HTTPServer
-	grpcSrv   *pkgserver.GRPCServer
+	biz     biz.IBiz
+	httpSrv *pkgserver.HTTPServer
+	grpcSrv *pkgserver.GRPCServer
 }
 
-// NewServer wires all yl-master subsystems and transport servers from Config.
+// NewServer wires yl-master layers (store -> biz -> handler/{http,grpc}) onto pkg/server.
 func (c *Config) NewServer() (_ *Server, err error) {
-	masterSvc, err := master.New(c.Master)
+	ds := c.Store
+	if ds == nil {
+		leaseTTL := c.Biz.NodeLeaseTTL
+		if leaseTTL <= 0 {
+			leaseTTL = biz.DefaultNodeLeaseTTL
+		}
+		ds = memory.NewStore(leaseTTL)
+	}
+
+	b, err := biz.NewBiz(ds, c.Biz)
 	if err != nil {
-		return nil, fmt.Errorf("create master service: %w", err)
+		return nil, fmt.Errorf("create master biz: %w", err)
 	}
 	defer func() {
 		if err != nil {
-			_ = masterSvc.Close()
+			_ = b.Close()
 		}
 	}()
 
-	httpHandler, err := apiserver.NewHandler(masterSvc)
+	httpHandler, err := httphandler.NewHandler(b)
 	if err != nil {
 		return nil, fmt.Errorf("create northbound HTTP handler: %w", err)
 	}
@@ -53,11 +64,11 @@ func (c *Config) NewServer() (_ *Server, err error) {
 		return nil, fmt.Errorf("create northbound HTTP server: %w", err)
 	}
 
-	clusterHandler, err := master.NewClusterGRPCHandler(masterSvc)
+	clusterHandler, err := grpchandler.NewHandler(b)
 	if err != nil {
 		return nil, fmt.Errorf("create cluster gRPC handler: %w", err)
 	}
-	grpcSrv, err := pkgserver.NewGRPCServer(c.ClusterGRPCOptions, nil, func(reg grpc.ServiceRegistrar) {
+	grpcSrv, err := pkgserver.NewGRPCServer(c.ClusterGRPCOptions, grpcx.DefaultServerOptions(), func(reg grpc.ServiceRegistrar) {
 		masterv1.RegisterClusterServiceServer(reg, clusterHandler)
 	})
 	if err != nil {
@@ -65,15 +76,15 @@ func (c *Config) NewServer() (_ *Server, err error) {
 	}
 
 	return &Server{
-		masterSvc: masterSvc,
-		httpSrv:   httpSrv,
-		grpcSrv:   grpcSrv,
+		biz:     b,
+		httpSrv: httpSrv,
+		grpcSrv: grpcSrv,
 	}, nil
 }
 
 // Run serves northbound HTTP and ClusterService gRPC concurrently until ctx is
 // canceled or either server exits, then drains both.
 func (s *Server) Run(ctx context.Context) error {
-	defer func() { _ = s.masterSvc.Close() }()
+	defer func() { _ = s.biz.Close() }()
 	return pkgserver.Serve(ctx, s.httpSrv, s.grpcSrv)
 }

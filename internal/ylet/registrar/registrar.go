@@ -1,4 +1,6 @@
-package ylet
+// Package registrar manages active compute node registration, periodic lease
+// heartbeats, automatic re-registration, and graceful deregistration with yl-master.
+package registrar
 
 import (
 	"context"
@@ -14,14 +16,15 @@ import (
 
 	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
 	"github.com/loitder/yuling/internal/nodeclient"
+	"github.com/loitder/yuling/internal/ylet/runtime"
 	"github.com/loitder/yuling/pkg/version"
 )
 
 // Default registrar timing constants.
 const (
-	DefaultRegistrarRetryInterval = 2 * time.Second
-	DefaultRegistrarRPCTimeout    = 5 * time.Second
-	DefaultDeregisterTimeout      = 2 * time.Second
+	DefaultRetryInterval     = 2 * time.Second
+	DefaultRPCTimeout        = 5 * time.Second
+	DefaultDeregisterTimeout = 2 * time.Second
 )
 
 // NodeSnapshot captures live node identity and health reported on registration and heartbeats.
@@ -32,8 +35,8 @@ type NodeSnapshot struct {
 	ActiveSandboxes uint32
 }
 
-// RegistrarConfig configures a ylet-to-yl-master ClusterService registrar.
-type RegistrarConfig struct {
+// Config configures a ylet-to-yl-master ClusterService registrar.
+type Config struct {
 	MasterEndpoint    string
 	NodeID            string
 	AdvertiseEndpoint string
@@ -49,24 +52,24 @@ type RegistrarConfig struct {
 // periodic lease heartbeats, automatically re-registers if yl-master restarts,
 // and gracefully deregisters on shutdown.
 type Registrar struct {
-	cfg            RegistrarConfig
+	cfg            Config
 	masterEndpoint string
 	conn           *grpc.ClientConn
 	rpc            masterv1.ClusterServiceClient
 }
 
-// NewRegistrar constructs a Registrar connected to cfg.MasterEndpoint.
-func NewRegistrar(cfg RegistrarConfig) (*Registrar, error) {
+// New constructs a Registrar connected to cfg.MasterEndpoint.
+func New(cfg Config) (*Registrar, error) {
 	normalized, target, err := nodeclient.ParseEndpoint(cfg.MasterEndpoint)
 	if err != nil {
 		return nil, fmt.Errorf("invalid master endpoint: %w", err)
 	}
 	cfg.AdvertiseEndpoint = strings.TrimSpace(cfg.AdvertiseEndpoint)
 	if cfg.AdvertiseEndpoint == "" {
-		return nil, errors.New("ylet registrar: AdvertiseEndpoint must not be empty")
+		return nil, errors.New("registrar: AdvertiseEndpoint must not be empty")
 	}
 	if cfg.Snapshot == nil {
-		return nil, errors.New("ylet registrar: Snapshot callback must not be nil")
+		return nil, errors.New("registrar: Snapshot callback must not be nil")
 	}
 	cfg.NodeID = strings.TrimSpace(cfg.NodeID)
 	if cfg.NodeID == "" {
@@ -78,10 +81,10 @@ func NewRegistrar(cfg RegistrarConfig) (*Registrar, error) {
 		}
 	}
 	if cfg.RetryInterval <= 0 {
-		cfg.RetryInterval = DefaultRegistrarRetryInterval
+		cfg.RetryInterval = DefaultRetryInterval
 	}
 	if cfg.RPCTimeout <= 0 {
-		cfg.RPCTimeout = DefaultRegistrarRPCTimeout
+		cfg.RPCTimeout = DefaultRPCTimeout
 	}
 
 	conn, err := grpc.NewClient(target, grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -177,7 +180,7 @@ func (r *Registrar) registerOnce(ctx context.Context) (time.Duration, error) {
 
 	snap := r.cfg.Snapshot(callCtx)
 	if snap.OS == "" || snap.Arch == "" {
-		fallbackOS, fallbackArch := fallbackHostOSArch()
+		fallbackOS, fallbackArch := runtime.HostOSArch()
 		if snap.OS == "" {
 			snap.OS = fallbackOS
 		}

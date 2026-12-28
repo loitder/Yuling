@@ -1,49 +1,34 @@
-package master
+package grpc
 
 import (
 	"context"
-	"errors"
 	"log/slog"
 	"strings"
 	"time"
 
-	"google.golang.org/grpc/codes"
-	"google.golang.org/grpc/status"
-
 	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
+	"github.com/loitder/yuling/internal/ylmaster/model"
+	"github.com/loitder/yuling/pkg/errorsx"
 )
 
-// ClusterGRPCHandler implements yuling.master.v1.ClusterServiceServer for ylet compute nodes.
-type ClusterGRPCHandler struct {
-	masterv1.UnimplementedClusterServiceServer
-	svc *Service
-}
-
-// NewClusterGRPCHandler constructs a ClusterGRPCHandler backed by svc.
-func NewClusterGRPCHandler(svc *Service) (*ClusterGRPCHandler, error) {
-	if svc == nil {
-		return nil, errors.New("master: Service must not be nil")
-	}
-	return &ClusterGRPCHandler{svc: svc}, nil
-}
-
 // RegisterNode handles compute node join/refresh requests from ylet.
-func (h *ClusterGRPCHandler) RegisterNode(
+func (h *Handler) RegisterNode(
 	ctx context.Context,
 	req *masterv1.RegisterNodeRequest,
 ) (*masterv1.RegisterNodeResponse, error) {
 	n := req.GetNode()
 	if n == nil {
-		return nil, status.Error(codes.InvalidArgument, "node payload must not be nil")
+		return nil, errorsx.ErrInvalidArgument.WithMessage("node payload must not be nil")
 	}
 	if strings.TrimSpace(n.GetNodeId()) == "" {
-		return nil, status.Error(codes.InvalidArgument, "node.node_id must not be empty")
+		return nil, errorsx.ErrInvalidArgument.WithMessage("node.node_id must not be empty")
 	}
 	if strings.TrimSpace(n.GetAdvertiseEndpoint()) == "" {
-		return nil, status.Error(codes.InvalidArgument, "node.advertise_endpoint must not be empty")
+		return nil, errorsx.ErrInvalidArgument.WithMessage("node.advertise_endpoint must not be empty")
 	}
 
-	err := h.svc.RegisterNode(ctx, NodeRecord{
+	nodes := h.biz.Nodes()
+	if err := nodes.Register(ctx, model.NodeRecord{
 		NodeID:            n.GetNodeId(),
 		AdvertiseEndpoint: n.GetAdvertiseEndpoint(),
 		NodeVersion:       n.GetNodeVersion(),
@@ -54,9 +39,8 @@ func (h *ClusterGRPCHandler) RegisterNode(
 		MaxSandboxes:      n.GetMaxSandboxes(),
 		ActiveSandboxes:   req.GetActiveSandboxes(),
 		Healthy:           req.GetHealthy(),
-	})
-	if err != nil {
-		return nil, status.Errorf(codes.Internal, "register node: %v", err)
+	}); err != nil {
+		return nil, err
 	}
 
 	slog.Info(
@@ -69,47 +53,48 @@ func (h *ClusterGRPCHandler) RegisterNode(
 	)
 
 	return &masterv1.RegisterNodeResponse{
-		HeartbeatIntervalSeconds: durationSeconds(h.svc.HeartbeatInterval()),
-		LeaseTtlSeconds:          durationSeconds(h.svc.NodeLeaseTTL()),
+		HeartbeatIntervalSeconds: durationSeconds(nodes.HeartbeatInterval()),
+		LeaseTtlSeconds:          durationSeconds(nodes.NodeLeaseTTL()),
 	}, nil
 }
 
 // Heartbeat handles periodic lease renewals from ylet.
-func (h *ClusterGRPCHandler) Heartbeat(
+func (h *Handler) Heartbeat(
 	ctx context.Context,
 	req *masterv1.HeartbeatRequest,
 ) (*masterv1.HeartbeatResponse, error) {
 	if strings.TrimSpace(req.GetNodeId()) == "" {
-		return nil, status.Error(codes.InvalidArgument, "node_id must not be empty")
+		return nil, errorsx.ErrInvalidArgument.WithMessage("node_id must not be empty")
 	}
 
-	reregister, err := h.svc.HeartbeatNode(ctx, HeartbeatUpdate{
+	nodes := h.biz.Nodes()
+	reregister, err := nodes.Heartbeat(ctx, model.HeartbeatUpdate{
 		NodeID:            req.GetNodeId(),
 		Healthy:           req.GetHealthy(),
 		ActiveSandboxes:   req.GetActiveSandboxes(),
 		AdvertiseEndpoint: req.GetAdvertiseEndpoint(),
 	})
 	if err != nil {
-		return nil, status.Errorf(codes.Internal, "heartbeat node: %v", err)
+		return nil, err
 	}
 
 	return &masterv1.HeartbeatResponse{
-		NextHeartbeatSeconds: durationSeconds(h.svc.HeartbeatInterval()),
+		NextHeartbeatSeconds: durationSeconds(nodes.HeartbeatInterval()),
 		ReregisterRequired:   reregister,
 	}, nil
 }
 
 // DeregisterNode handles graceful node departure notifications from ylet.
-func (h *ClusterGRPCHandler) DeregisterNode(
+func (h *Handler) DeregisterNode(
 	ctx context.Context,
 	req *masterv1.DeregisterNodeRequest,
 ) (*masterv1.DeregisterNodeResponse, error) {
 	if strings.TrimSpace(req.GetNodeId()) == "" {
-		return nil, status.Error(codes.InvalidArgument, "node_id must not be empty")
+		return nil, errorsx.ErrInvalidArgument.WithMessage("node_id must not be empty")
 	}
 
-	if err := h.svc.DeregisterNode(ctx, req.GetNodeId()); err != nil {
-		return nil, status.Errorf(codes.Internal, "deregister node: %v", err)
+	if err := h.biz.Nodes().Deregister(ctx, req.GetNodeId()); err != nil {
+		return nil, err
 	}
 
 	slog.Info("cluster node deregistered", "node_id", req.GetNodeId(), "reason", req.GetReason())

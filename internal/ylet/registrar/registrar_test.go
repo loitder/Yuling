@@ -1,4 +1,4 @@
-package ylet_test
+package registrar_test
 
 import (
 	"context"
@@ -11,8 +11,12 @@ import (
 	"google.golang.org/grpc"
 
 	masterv1 "github.com/loitder/yuling/api/gen/go/yuling/master/v1"
-	"github.com/loitder/yuling/internal/master"
-	"github.com/loitder/yuling/internal/ylet"
+	"github.com/loitder/yuling/internal/ylet/registrar"
+	masterbiz "github.com/loitder/yuling/internal/ylmaster/biz"
+	mastergrpc "github.com/loitder/yuling/internal/ylmaster/handler/grpc"
+	"github.com/loitder/yuling/internal/ylmaster/model"
+	"github.com/loitder/yuling/internal/ylmaster/store/memory"
+	"github.com/loitder/yuling/pkg/grpcx"
 	"github.com/loitder/yuling/pkg/options"
 	pkgserver "github.com/loitder/yuling/pkg/server"
 )
@@ -26,18 +30,19 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 
 	clusterSock := filepath.Join(dir, "cluster.sock")
 
-	masterSvc, err := master.New(master.Config{
+	ds := memory.NewStore(5 * time.Second)
+	b, err := masterbiz.NewBiz(ds, masterbiz.Config{
 		HeartbeatInterval: 1 * time.Second,
 		NodeLeaseTTL:      5 * time.Second,
 	})
 	if err != nil {
-		t.Fatalf("master.New: %v", err)
+		t.Fatalf("masterbiz.NewBiz: %v", err)
 	}
-	t.Cleanup(func() { _ = masterSvc.Close() })
+	t.Cleanup(func() { _ = b.Close() })
 
-	clusterHandler, err := master.NewClusterGRPCHandler(masterSvc)
+	clusterHandler, err := mastergrpc.NewHandler(b)
 	if err != nil {
-		t.Fatalf("NewClusterGRPCHandler: %v", err)
+		t.Fatalf("mastergrpc.NewHandler: %v", err)
 	}
 	clusterSrv, err := pkgserver.NewGRPCServer(
 		&options.GRPCOptions{
@@ -45,7 +50,7 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 			Addr:    clusterSock,
 			Timeout: 5 * time.Second,
 		},
-		nil,
+		grpcx.DefaultServerOptions(),
 		func(reg grpc.ServiceRegistrar) {
 			masterv1.RegisterClusterServiceServer(reg, clusterHandler)
 		},
@@ -68,14 +73,14 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 	var activeSandboxes atomic.Uint32
 	activeSandboxes.Store(2)
 
-	reg, err := ylet.NewRegistrar(ylet.RegistrarConfig{
+	reg, err := registrar.New(registrar.Config{
 		MasterEndpoint:    "unix://" + clusterSock,
 		NodeID:            "node-alpha",
 		AdvertiseEndpoint: "unix:///tmp/node-alpha.sock",
 		DataDir:           "/var/lib/yuling",
 		RetryInterval:     100 * time.Millisecond,
-		Snapshot: func(context.Context) ylet.NodeSnapshot {
-			return ylet.NodeSnapshot{
+		Snapshot: func(context.Context) registrar.NodeSnapshot {
+			return registrar.NodeSnapshot{
 				OS:              "linux",
 				Arch:            "aarch64",
 				Healthy:         true,
@@ -84,7 +89,7 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("NewRegistrar: %v", err)
+		t.Fatalf("registrar.New: %v", err)
 	}
 	t.Cleanup(func() { _ = reg.Close() })
 
@@ -101,25 +106,25 @@ func TestRegistrarRegistersHeartbeatsReregistersAndDeregisters(t *testing.T) {
 
 	// 1. Node registers actively and becomes Ready.
 	waitUntil(t, 3*time.Second, func() bool {
-		rec, ok, _ := masterSvc.GetNode(t.Context(), "node-alpha")
-		return ok && rec.State == master.NodeStateReady && rec.ActiveSandboxes == 2
+		rec, ok, _ := b.Nodes().Get(t.Context(), "node-alpha")
+		return ok && rec.State == model.NodeStateReady && rec.ActiveSandboxes == 2
 	}, "node-alpha did not register")
 
-	// 2. Simulate master restart (registry cleared) -> next heartbeat triggers auto re-registration.
+	// 2. Simulate master restart (store cleared) -> next heartbeat triggers auto re-registration.
 	activeSandboxes.Store(5)
-	if err := masterSvc.DeregisterNode(t.Context(), "node-alpha"); err != nil {
-		t.Fatalf("simulate registry loss: %v", err)
+	if err := b.Nodes().Deregister(t.Context(), "node-alpha"); err != nil {
+		t.Fatalf("simulate store loss: %v", err)
 	}
 	waitUntil(t, 4*time.Second, func() bool {
-		rec, ok, _ := masterSvc.GetNode(t.Context(), "node-alpha")
-		return ok && rec.State == master.NodeStateReady && rec.ActiveSandboxes == 5
-	}, "node-alpha did not auto re-register after registry loss")
+		rec, ok, _ := b.Nodes().Get(t.Context(), "node-alpha")
+		return ok && rec.State == model.NodeStateReady && rec.ActiveSandboxes == 5
+	}, "node-alpha did not auto re-register after store loss")
 
 	// 3. Graceful shutdown deregisters node immediately.
 	regCancel()
 	<-regDone
 
-	_, ok, err := masterSvc.GetNode(t.Context(), "node-alpha")
+	_, ok, err := b.Nodes().Get(t.Context(), "node-alpha")
 	if err != nil || ok {
 		t.Fatalf("expected node-alpha to be deregistered on shutdown, got ok=%v err=%v", ok, err)
 	}

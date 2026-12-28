@@ -193,3 +193,17 @@ func IsDoctorHealthy(report *nodev1.DoctorReport) bool {
 	}
 	return true
 }
+
+// CheckStatusBadge formats a Node API v1 CheckStatus as a 4-character status tag.
+func CheckStatusBadge(status nodev1.CheckStatus) string {
+	switch status {
+	case nodev1.CheckStatus_CHECK_STATUS_PASS:
+		return "PASS"
+	case nodev1.CheckStatus_CHECK_STATUS_WARN:
+		return "WARN"
+	case nodev1.CheckStatus_CHECK_STATUS_FAIL:
+		return "FAIL"
+	default:
+		return "UNKN"
+	}
+}

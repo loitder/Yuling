@@ -25,27 +25,10 @@ func (e *ExitError) Unwrap() error {
 	return e.Err
 }
 
-// NewExitError returns an ExitError that prints err and exits with code.
-func NewExitError(code int, err error) error {
-	return &ExitError{Code: code, Err: err}
-}
-
 // NewSilentExitError returns an ExitError that exits with code without printing
 // an extra "Error: ..." line (used when structured status output was already printed).
 func NewSilentExitError(code int) error {
 	return &ExitError{Code: code, Silent: true}
-}
-
-// ExitCode extracts the exit code associated with err (0 for nil, 1 by default).
-func ExitCode(err error) int {
-	if err == nil {
-		return 0
-	}
-	var exitErr *ExitError
-	if errors.As(err, &exitErr) && exitErr.Code > 0 {
-		return exitErr.Code
-	}
-	return 1
 }
 
 // HandleError writes err to errOut (unless it is a silent ExitError) and

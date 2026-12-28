@@ -11,6 +11,7 @@ import (
 
 	"github.com/loitder/yuling/internal/nodeclient"
 	"github.com/loitder/yuling/internal/ylet"
+	yletruntime "github.com/loitder/yuling/internal/ylet/runtime"
 	"github.com/loitder/yuling/pkg/app"
 	pkgoptions "github.com/loitder/yuling/pkg/options"
 )
@@ -34,7 +35,7 @@ func NewNodeOptions() *NodeOptions {
 	host, _ := os.Hostname()
 	return &NodeOptions{
 		ID:      strings.TrimSpace(host),
-		DataDir: ylet.DefaultDataDir,
+		DataDir: yletruntime.DefaultDataDir,
 	}
 }
 
@@ -98,8 +99,8 @@ type RuntimeOptions struct {
 // NewRuntimeOptions returns RuntimeOptions populated with runtime defaults.
 func NewRuntimeOptions() *RuntimeOptions {
 	return &RuntimeOptions{
-		ContainerdSocket: ylet.DefaultContainerdSocket,
-		ShimBinary:       ylet.DefaultShimBinary,
+		ContainerdSocket: yletruntime.DefaultContainerdSocket,
+		ShimBinary:       yletruntime.DefaultShimBinary,
 	}
 }
 

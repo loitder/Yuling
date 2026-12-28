@@ -9,8 +9,8 @@ import (
 
 	"github.com/spf13/pflag"
 
-	"github.com/loitder/yuling/internal/master"
 	"github.com/loitder/yuling/internal/ylmaster"
+	masterbiz "github.com/loitder/yuling/internal/ylmaster/biz"
 	"github.com/loitder/yuling/pkg/app"
 	pkgoptions "github.com/loitder/yuling/pkg/options"
 )
@@ -32,8 +32,8 @@ type LeaseOptions struct {
 // NewLeaseOptions returns LeaseOptions populated with cluster defaults.
 func NewLeaseOptions() *LeaseOptions {
 	return &LeaseOptions{
-		HeartbeatInterval: master.DefaultHeartbeatInterval,
-		NodeLeaseTTL:      master.DefaultNodeLeaseTTL,
+		HeartbeatInterval: masterbiz.DefaultHeartbeatInterval,
+		NodeLeaseTTL:      masterbiz.DefaultNodeLeaseTTL,
 	}
 }
 
@@ -108,7 +108,7 @@ func (o *ServerOptions) Config() (*ylmaster.Config, error) {
 	return &ylmaster.Config{
 		HTTPOptions:        o.HTTP,
 		ClusterGRPCOptions: o.ClusterGRPC,
-		Master: master.Config{
+		Biz: masterbiz.Config{
 			HeartbeatInterval: o.Lease.HeartbeatInterval,
 			NodeLeaseTTL:      o.Lease.NodeLeaseTTL,
 		},

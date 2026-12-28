@@ -1,3 +1,5 @@
+// Package ylet assembles and runs the Go compute node agent daemon (aligned
+// with Cubelet) by wiring runtime -> biz -> handler/grpc + registrar onto pkg/server.
 package ylet
 
 import (
@@ -11,7 +13,11 @@ import (
 
 	nodev1 "github.com/loitder/yuling/api/gen/go/yuling/node/v1"
 	"github.com/loitder/yuling/internal/nodeclient"
-	"github.com/loitder/yuling/internal/shimclient"
+	"github.com/loitder/yuling/internal/ylet/biz"
+	grpchandler "github.com/loitder/yuling/internal/ylet/handler/grpc"
+	"github.com/loitder/yuling/internal/ylet/registrar"
+	"github.com/loitder/yuling/internal/ylet/runtime"
+	"github.com/loitder/yuling/pkg/grpcx"
 	"github.com/loitder/yuling/pkg/options"
 	pkgserver "github.com/loitder/yuling/pkg/server"
 )
@@ -35,54 +41,63 @@ type Config struct {
 // Server runs the Node API v1 gRPC server, preflight checks, and optional
 // master registration.
 type Server struct {
-	doctor        *doctor
+	biz           biz.IBiz
 	skipPreflight bool
 	grpcSrv       *pkgserver.GRPCServer
-	reg           *Registrar
+	reg           *registrar.Registrar
 }
 
-// NewServer assembles a ylet Server from Config.
+// NewServer wires ylet layers (runtime -> biz -> handler/grpc + registrar) onto pkg/server.
 func (c *Config) NewServer() (*Server, error) {
 	if c.GRPCOptions == nil {
 		return nil, errors.New("ylet: GRPCOptions must not be nil")
 	}
 
-	host, shim, err := newShimProbers(c.ShimExtSocket, c.ShimBinary)
+	hostProber, shimProber, err := runtime.NewShimProbers(c.ShimExtSocket, c.ShimBinary)
 	if err != nil {
 		return nil, err
 	}
-	d := &doctor{
-		dataDir:    c.DataDir,
-		host:       host,
-		containerd: NewContainerdClientProber(c.ContainerdSocket),
-		shim:       shim,
+	ctrdProber := runtime.NewContainerdClientProber(c.ContainerdSocket)
+
+	b, err := biz.NewBiz(c.DataDir, hostProber, ctrdProber, shimProber)
+	if err != nil {
+		return nil, fmt.Errorf("create ylet biz: %w", err)
 	}
 
-	grpcSrv, err := pkgserver.NewGRPCServer(c.GRPCOptions, nil, func(reg grpc.ServiceRegistrar) {
-		nodev1.RegisterNodeServiceServer(reg, &nodeHandler{doctor: d})
+	nodeHandler, err := grpchandler.NewHandler(b)
+	if err != nil {
+		return nil, fmt.Errorf("create Node API v1 gRPC handler: %w", err)
+	}
+	grpcSrv, err := pkgserver.NewGRPCServer(c.GRPCOptions, grpcx.DefaultServerOptions(), func(reg grpc.ServiceRegistrar) {
+		nodev1.RegisterNodeServiceServer(reg, nodeHandler)
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create Node API v1 gRPC server: %w", err)
 	}
 
-	s := &Server{doctor: d, skipPreflight: c.SkipPreflight, grpcSrv: grpcSrv}
+	s := &Server{
+		biz:           b,
+		skipPreflight: c.SkipPreflight,
+		grpcSrv:       grpcSrv,
+	}
 
 	if c.MasterEndpoint != "" {
 		advertise := c.AdvertiseEndpoint
 		if advertise == "" {
 			advertise = listenEndpoint(c.GRPCOptions)
 		}
-		s.reg, err = NewRegistrar(RegistrarConfig{
+		s.reg, err = registrar.New(registrar.Config{
 			MasterEndpoint:    c.MasterEndpoint,
 			NodeID:            c.NodeID,
 			AdvertiseEndpoint: advertise,
 			DataDir:           c.DataDir,
-			Snapshot: func(ctx context.Context) NodeSnapshot {
-				rep := d.Report(ctx)
-				return NodeSnapshot{
-					OS:      rep.GetOs(),
-					Arch:    rep.GetArch(),
-					Healthy: nodeclient.IsDoctorHealthy(rep),
+			Snapshot: func(ctx context.Context) registrar.NodeSnapshot {
+				info := b.Node().Info(ctx)
+				return registrar.NodeSnapshot{
+					OS:              info.GetOs(),
+					Arch:            info.GetArch(),
+					Healthy:         info.GetHealthy(),
+					ActiveSandboxes: info.GetActiveSandboxes(),
 				}
 			},
 		})
@@ -101,14 +116,14 @@ func (s *Server) Run(ctx context.Context) error {
 		defer func() { _ = s.reg.Close() }()
 	}
 
-	report := s.doctor.Report(ctx)
+	report := s.biz.Node().Doctor(ctx)
 	for _, item := range report.GetChecks() {
-		slog.Info("preflight check", "status", checkStatusBadge(item.GetStatus()), "check", item.GetName(), "detail", item.GetDetail())
+		slog.Info("preflight check", "status", nodeclient.CheckStatusBadge(item.GetStatus()), "check", item.GetName(), "detail", item.GetDetail())
 	}
 	if !s.skipPreflight && !nodeclient.IsDoctorHealthy(report) {
 		return fmt.Errorf(
 			"host/runtime preflight checks failed against %s; fix readiness issues or pass --node.skip-preflight",
-			s.doctor.dataDir,
+			s.biz.Node().DataDir(),
 		)
 	}
 
@@ -134,24 +149,6 @@ func (s *Server) Run(ctx context.Context) error {
 	cancel()
 	wg.Wait()
 	return err
-}
-
-// newShimProbers prefers the live yl-shim ttrpc socket and falls back to
-// executing the shim binary.
-func newShimProbers(extSocket, binary string) (HostProber, ShimProber, error) {
-	if extSocket == "" {
-		p := NewExecShimProber(binary)
-		return p, p, nil
-	}
-	sc, err := shimclient.New(extSocket)
-	if err != nil {
-		return nil, nil, fmt.Errorf("invalid runtime.shim-ext-socket: %w", err)
-	}
-	p, err := NewTTRPCProber(sc)
-	if err != nil {
-		return nil, nil, err
-	}
-	return p, p, nil
 }
 
 // listenEndpoint returns the dial endpoint for a Node API v1 listener.

@@ -21,7 +21,7 @@ const (
 
 const rootLongDesc = `ylctl is the northbound developer and operator CLI for Yuling.
 It manages sandboxes, inspects yl-master control plane health, and diagnoses
-downstream Rust ylet compute nodes.`
+downstream ylet compute nodes.`
 
 // NewDefaultYlctlCommand creates the root "ylctl" command bound to process stdio.
 func NewDefaultYlctlCommand() *cobra.Command {

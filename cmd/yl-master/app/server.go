@@ -11,11 +11,11 @@ import (
 
 const (
 	binaryName  = "yl-master"
-	commandDesc = `The yl-master server hosts the Yuling northbound API server (internal/apiserver)
-and cluster orchestration core (internal/master) in a single process.
-It accepts active node registrations and lease heartbeats from ylet nodes over
-ClusterService gRPC, manages a dynamic southbound NodeClientPool, and exposes
-E2B-compatible HTTP endpoints and native MCP (/mcp) routes.`
+	commandDesc = `The yl-master server hosts the Yuling control plane (internal/ylmaster),
+combining the northbound HTTP/E2B/MCP gateway (handler/http) and southbound
+ClusterService gRPC server (handler/grpc) over a shared biz and store layer.
+It accepts active node registrations and lease heartbeats from ylet nodes and
+manages a dynamic southbound NodeClientPool.`
 )
 
 // NewApp creates and returns a configured App for yl-master.

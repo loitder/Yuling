@@ -39,7 +39,7 @@
    - 只做透传的薄 HTTP handler、薄 RPC client wrapper、纯 DTO 结构体搬运不写单元测试（改个字段就要同步改假数据，纯属变更探测器）。
 3. **严禁测试常量、简单 Getter、501 占位路由或一眼可见的单行 `if x == ""` 判空**。
 4. **严禁追求“每个包都有 `*_test.go`”或盲目刷覆盖率数字**
-   - 薄 `cmd/`、纯字段声明的 `options`、简单 client wrapper **允许零单测**（守护进程只需保留 1 个 `configs/<svc>.yaml` 的 `UnmarshalExact` 模板防漂移测试，其余交给集成测试和端到端冒烟覆盖）。
+   - 薄 `cmd/`、纯字段声明的 `options`、薄框架包装（如 `pkg/server`、`pkg/httpx`、`pkg/grpcx`）与简单 client wrapper **允许零单测**，直接交给核心行为单测和端到端冒烟（`make lima-smoke`）覆盖。
 
 ---
 

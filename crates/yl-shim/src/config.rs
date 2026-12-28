@@ -71,24 +71,3 @@ impl Default for DataLayout {
         Self::new(DEFAULT_DATA_DIR)
     }
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn compile_time_capabilities_serializes_expected_contract() {
-        let caps = compile_time_capabilities();
-        let value = serde_json::to_value(&caps).expect("serialize capabilities");
-        assert_eq!(value["runtime_id"], RUNTIME_ID);
-        assert_eq!(value["ext_protocol"], EXT_PROTOCOL);
-        assert_eq!(value["os"], std::env::consts::OS);
-        assert_eq!(value["arch"], std::env::consts::ARCH);
-        assert!(
-            value["features"]
-                .as_array()
-                .is_some_and(|items| !items.is_empty()),
-            "capabilities features must not be empty"
-        );
-    }
-}

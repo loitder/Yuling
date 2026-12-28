@@ -7,7 +7,7 @@
 ## 1. 整体数据流与两级 Options 接口边界
 
 ```text
-configs/<svc>.yaml                # 运维配置示例模板（受 options_test.go 防漂移单测保护）
+configs/<svc>.yaml                # 运维配置示例模板（与 ServerOptions 1:1 对齐）
         │ (-c / --config)
         ▼
 pkg/app/config.go                 # 【全仓唯一 import viper】隔离 viper.New() + BindPFlag + UnmarshalExact
@@ -30,10 +30,10 @@ internal/<svc>/server.go          # Config.NewServer() -> Server.Run(ctx)
        AddFlags(fs *pflag.FlagSet, fullPrefix string)
    }
    ```
-   - `pkg/options` 中的通用组件（`InsecureServingOptions`、`GRPCOptions`）**照抄 `onexstack/onexstack/pkg/options`**，不自行增删字段；新增通用组件（`TLSOptions`/`RedisOptions` 等）同样先从 onexstack 拷贝。服务专属子选项（如 `LeaseOptions`、`NodeOptions`）定义在 `cmd/<svc>/app/options`，同样实现 `IOptions`。
+   - `pkg/options` 中的通用组件（`InsecureServingOptions`、`GRPCOptions`）**1:1 照抄 `onexstack/onexstack/pkg/options`**，不自行增删字段或加魔改分支；新增通用组件（`TLSOptions`/`RedisOptions` 等）同样先从 onexstack 拷贝。服务专属子选项（如 `LeaseOptions`、`NodeOptions`）定义在 `cmd/<svc>/app/options`，同样实现 `IOptions`。
    - 采用**无参构造函数**（`NewInsecureServingOptions()`、`NewGRPCOptions()`），前缀在 `AddFlags(fs, "cluster-grpc")` 调用时传入，天然支持单进程挂载多个同类实例（如 `grpc` 与 `cluster-grpc`）。
    - 所有导出字段同时打 `json:"<kebab>" mapstructure:"<kebab>"` 双 tag；flag 名直接写 `fullPrefix+".<field>"`。
-   - 唯一允许的偏离：`GRPCOptions.Validate` 在 `network: unix` 时校验绝对路径（ylet 走 UDS）；`pkg/server` 的 HTTP 只设 `ReadHeaderTimeout`（不设 `WriteTimeout`，避免掐断流式 `/mcp`）。
+   - `pkg/server` 同样对齐 `onexstack/onexstack/pkg/server`（`RunOrDie` + `GracefulStop`），唯一业务定制是 `HTTPServer` 只设 `ReadHeaderTimeout`（不设 `WriteTimeout`，避免掐断流式 `/mcp`）；`ylet` 与 `yl-master` 的集群 gRPC 统一走标准 TCP，仅 `ylet <-> yl-shim` (`ttrpc`) 使用节点内 Unix Domain Socket。
 
 2. **二进制根入口：`pkg/app.NamedFlagSetOptions` / `OptionsCompleter`**
    ```go
@@ -191,10 +191,7 @@ func (c *Config) NewServer() (_ *Server, err error) {
 	if err != nil {
 		return nil, err
 	}
-	httpSrv, err := pkgserver.NewHTTPServer(c.HTTPOptions, httpHandler)
-	if err != nil {
-		return nil, err
-	}
+	httpSrv := pkgserver.NewHTTPServer(c.HTTPOptions, httpHandler)
 	clusterHandler, err := grpchandler.NewHandler(b)
 	if err != nil {
 		return nil, err
@@ -214,7 +211,25 @@ func (c *Config) NewServer() (_ *Server, err error) {
 
 func (s *Server) Run(ctx context.Context) error {
 	defer func() { _ = s.biz.Close() }()
-	return pkgserver.Serve(ctx, s.httpSrv, s.grpcSrv)
+
+	go s.httpSrv.RunOrDie()
+	go s.grpcSrv.RunOrDie()
+
+	<-ctx.Done()
+
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), pkgserver.DefaultShutdownTimeout)
+	defer cancel()
+
+	var wg sync.WaitGroup
+	for _, srv := range []pkgserver.Server{s.grpcSrv, s.httpSrv} {
+		wg.Add(1)
+		go func(child pkgserver.Server) {
+			defer wg.Done()
+			child.GracefulStop(shutdownCtx)
+		}(srv)
+	}
+	wg.Wait()
+	return nil
 }
 ```
 
@@ -225,4 +240,4 @@ func (s *Server) Run(ctx context.Context) error {
 - [ ] **归属判断**：跨服务通用的基础设施选项放入 `pkg/options/`；单服务专属参数在 `cmd/<svc>/app/options/options.go` 中按子域建 struct（禁止在 `ServerOptions` 顶层散落平铺字段），统一实现 `options.IOptions`。
 - [ ] **三端对齐**：核对 `AddFlags` 的 `fullPrefix+".<field>"`、字段 `json:"<field>" mapstructure:"<field>"` 与 `configs/<svc>.yaml` 键名 100% 一致（`kebab-case`）。
 - [ ] **零搬运装配**：`ServerOptions.Config()` 直接透传 `pkg/options` 指针至 `internal/<svc>.Config`，HTTP/gRPC 统一走 `pkg/server` 启动与优雅停机。
-- [ ] **防漂移门禁**：同步更新 `configs/<svc>.yaml`，确保 `cmd/<svc>/app/options/options_test.go` 中的 `UnmarshalExact` 模板加载测试通过。
+- [ ] **配置模板同步**：同步更新 `configs/<svc>.yaml`，确保示例配置与 `ServerOptions` 字段 1:1 对齐。

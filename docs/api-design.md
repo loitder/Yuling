@@ -20,7 +20,7 @@
 | :--- | :--- | :--- | :--- |
 | **CubeSandbox** (`TencentCloud/CubeSandbox`) | Go (`CubeMaster`/`Cubelet`) + Rust (`CubeAPI`/`CubeShim`) + Lua (`CubeProxy`) | `openapi.yml`（E2B 兼容 REST） | `pkgs/proto/`（gRPC）+ `CubeShim`（`ttrpc` over UDS） |
 | **E2B** (`e2b-dev/infra`) | Go / TS / Python | `spec/openapi.yml` | `.proto` + ConnectRPC / gRPC（`buf` 生成） |
-| **Yuling 2.0（本文方案）** | 纯双栈：Go (`yl-master`/`yl-proxy`/`yl-egress`/`ylet`/`ylctl`) + Rust (`yl-shim`/`yl-agent`) | 北向 HTTP/JSON + Streamable MCP（M3 沉淀 `api/openapi/e2b-v1.yaml`） | **Go↔Go 集群层走标准 gRPC**；**唯一 Go↔Rust 跨语言边界收敛至 `ttrpc` over UDS**；客体层共享 Rust `crates/yl-proto` |
+| **Yuling 2.0（本文方案）** | 纯双栈：Go (`yl-master`/`yl-proxy`/`yl-egress`/`ylet`/`ylctl`) + Rust (`yl-shim`/`yld`) | 北向 HTTP/JSON + Streamable MCP（M3 沉淀 `api/openapi/e2b-v1.yaml`） | **Go↔Go 集群层走标准 gRPC**；**唯一 Go↔Rust 跨语言边界收敛至 `ttrpc` over UDS**；客体层共享 Rust `crates/yl-proto` |
 
 ---
 
@@ -60,7 +60,7 @@ flowchart LR
     end
 
     subgraph Tier3["Tier 3: 客体带外同构帧 (Rust <-> Rust)"]
-        AGENT["yl-agent (PID 1, ~520 KiB musl)\nAF_VSOCK :9000 (crates/yl-proto)"]
+        YLD["yld (PID 1, ~520 KiB musl)\nAF_VSOCK :9000 (crates/yl-proto)"]
     end
 
     SDK -->|"HTTP/JSON / SSE"| API
@@ -72,7 +72,7 @@ flowchart LR
     CTRD <-->|"shim-v2 ttrpc"| SHIM
     YLET <-->|"ShimExtService ttrpc"| SHIM_P <--> SHIM
     PROXY ==>|"数据面直连 (绕过 ylet)"| SHIM
-    SHIM <-->|"virtio-vsock 4B-BE 有界帧"| AGENT
+    SHIM <-->|"virtio-vsock 4B-BE 有界帧"| YLD
 ```
 
 ### 各层级技术选型准则
@@ -82,7 +82,7 @@ flowchart LR
 | **Tier 0（北向对外）** | SDK / Agent / `ylctl` → `yl-master` / `yl-proxy` | HTTP/JSON（M3 引入 `api/openapi/e2b-v1.yaml`）+ Streamable MCP + WebSocket/`h2c` | 控制面在 `internal/ylmaster/handler/http` 显式建模 View DTO 与内部 Proto 解耦；数据面 `yl-proxy` 使用原生 `net/http` 直连目标节点，绕过 `ylet` |
 | **Tier 1（集群与插件层）** | `yl-master` (Go) ↔ `ylet` (Go) ↔ 外部插件 | **Protobuf (`proto3`) + 标准 gRPC**（`master/v1`、`node/v1`、`plugin/v1`） | Go↔Go 一等公民；原生支持 TCP / mTLS HTTP/2、Server/BiDi Streaming、健康检查与 `pkg/grpcx` 统一拦截器链 |
 | **Tier 2（节点运行时层）** | `containerd` / `ylet` (Go) ↔ `yl-shim` (Rust) | **Protobuf (`proto3`) + `ttrpc` over UDS**（`shim/v1/shim_ext.proto`） | **唯一 Go↔Rust 跨语言契约**；与 `containerd-shim-v2` 复用同一套极简 `ttrpc` 栈，彻底移除 Rust 侧 `tonic`/`hyper`/`h2`，守住单沙箱 `<3 MiB` RSS |
-| **Tier 3（客体带外层）** | `yl-shim` (Rust) ↔ `yl-agent` (Rust) | **共享 crate `crates/yl-proto` + `virtio-vsock` 4B-BE 有界帧** | 两端同构 Rust，天然零双写；避免将 `tokio`/`ttrpc`/HTTP2 引入 Guest PID 1，守住 `~520 KiB` musl 体积与零后台 GC 脏页 |
+| **Tier 3（客体带外层）** | `yl-shim` (Rust) ↔ `yld` (Rust) | **共享 crate `crates/yl-proto` + `virtio-vsock` 4B-BE 有界帧** | 两端同构 Rust，天然零双写；避免将 `tokio`/`ttrpc`/HTTP2 引入 Guest PID 1，守住 `~520 KiB` musl 体积与零后台 GC 脏页 |
 
 ### 为什么 Go↔Rust 边界用 `ttrpc`，而 Go↔Go 集群层用标准 gRPC？
 

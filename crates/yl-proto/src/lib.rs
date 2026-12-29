@@ -1,11 +1,11 @@
-//! Shared wire protocol and domain identifiers between `ylet` and `yl-agent`.
+//! Shared wire protocol and domain identifiers between `yl-shim` and `yld`.
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use std::fmt;
 use std::io::{self, Read, Write};
 use std::str::FromStr;
 
-/// Default `virtio-vsock` port listened on by `yl-agent` inside the guest.
+/// Default `virtio-vsock` port listened on by `yld` inside the guest.
 pub const DEFAULT_VSOCK_PORT: u32 = 9000;
 
 /// Maximum encoded size of a single control request frame (256 KiB).
@@ -108,57 +108,12 @@ impl fmt::Display for InvalidSandboxIdError {
 
 impl std::error::Error for InvalidSandboxIdError {}
 
-/// Supported host and guest CPU architectures.
-#[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
-#[non_exhaustive]
-pub enum CpuArch {
-    /// 64-bit ARM (`aarch64`).
-    Aarch64,
-    /// 64-bit x86 (`x86_64`).
-    X86_64,
-}
-
-impl CpuArch {
-    /// Detects the compile-target architecture if supported by Yuling.
-    #[must_use]
-    pub const fn current() -> Option<Self> {
-        #[cfg(target_arch = "aarch64")]
-        {
-            Some(Self::Aarch64)
-        }
-        #[cfg(target_arch = "x86_64")]
-        {
-            Some(Self::X86_64)
-        }
-        #[cfg(not(any(target_arch = "aarch64", target_arch = "x86_64")))]
-        {
-            None
-        }
-    }
-
-    /// Canonical Linux target architecture name.
-    #[must_use]
-    pub const fn as_str(self) -> &'static str {
-        match self {
-            Self::Aarch64 => "aarch64",
-            Self::X86_64 => "x86_64",
-        }
-    }
-}
-
-impl fmt::Display for CpuArch {
-    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        f.write_str(self.as_str())
-    }
-}
-
-/// Requests sent from host `ylet` to guest `yl-agent` over `virtio-vsock`.
+/// Requests sent from host `yl-shim` to guest `yld` over `virtio-vsock`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum GuestRequest {
-    /// Health probe verifying that PID 1 agent is responsive.
+    /// Health probe verifying that PID 1 guest daemon is responsive.
     Ping,
     /// Starts a streaming command session inside its own process group and cgroup leaf.
     ExecStart {
@@ -197,11 +152,11 @@ pub enum OutputStream {
     Stderr,
 }
 
-/// Machine-readable error categories returned by `yl-agent`.
+/// Machine-readable error categories returned by `yld`.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 #[non_exhaustive]
-pub enum AgentErrorCode {
+pub enum GuestErrorCode {
     /// Malformed or unsupported request arguments.
     InvalidInput,
     /// Requested file, working directory, or execution ID does not exist.
@@ -212,16 +167,16 @@ pub enum AgentErrorCode {
     Unimplemented,
 }
 
-/// Responses and streaming events emitted by `yl-agent` over `virtio-vsock`.
+/// Responses and streaming events emitted by `yld` over `virtio-vsock`.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 #[non_exhaustive]
 pub enum GuestEvent {
     /// Reply to [`GuestRequest::Ping`].
     Pong {
-        /// Semantic version of `yl-agent`.
-        agent_version: String,
-        /// Guest PID of the agent (expected to be `1`).
+        /// Semantic version of `yld`.
+        version: String,
+        /// Guest PID of `yld` (expected to be `1`).
         pid: u32,
     },
     /// Incremental byte chunk produced by an active command stream.
@@ -245,7 +200,7 @@ pub enum GuestEvent {
     /// Structured execution or protocol error that leaves the sandbox alive.
     Error {
         /// Machine-readable error category.
-        code: AgentErrorCode,
+        code: GuestErrorCode,
         /// Human-readable diagnostic message.
         message: String,
     },

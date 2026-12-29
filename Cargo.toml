@@ -3,7 +3,7 @@ resolver = "2"
 members = [
     "crates/yl-shim-api",
     "crates/yl-proto",
-    "crates/yl-agent",
+    "crates/yld",
     "crates/yl-shim",
 ]
 

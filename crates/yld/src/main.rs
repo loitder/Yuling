@@ -4,21 +4,21 @@ use std::env;
 
 fn main() {
     if env::args().any(|arg| arg == "--version" || arg == "-V") {
-        println!("yl-agent {}", env!("CARGO_PKG_VERSION"));
+        println!("yld {}", env!("CARGO_PKG_VERSION"));
         return;
     }
 
     #[cfg(target_os = "linux")]
     {
         if let Err(err) = linux::run() {
-            eprintln!("yl-agent: {err:#}");
+            eprintln!("yld: {err:#}");
             std::process::exit(1);
         }
     }
 
     #[cfg(not(target_os = "linux"))]
     {
-        eprintln!("yl-agent must run as PID 1 inside a Linux MicroVM");
+        eprintln!("yld must run as PID 1 inside a Linux MicroVM");
         std::process::exit(1);
     }
 }
@@ -30,7 +30,7 @@ mod linux {
     use std::os::unix::net::UnixStream;
     use std::time::Duration;
     use yl_proto::{
-        AgentErrorCode, DEFAULT_VSOCK_PORT, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
+        DEFAULT_VSOCK_PORT, GuestErrorCode, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
         MAX_EVENT_FRAME_BYTES, read_frame, write_frame,
     };
 
@@ -80,7 +80,7 @@ mod linux {
         }
 
         eprintln!(
-            "yl-agent {} ready on vsock port {DEFAULT_VSOCK_PORT}",
+            "yld {} ready on vsock port {DEFAULT_VSOCK_PORT}",
             env!("CARGO_PKG_VERSION")
         );
 
@@ -121,7 +121,7 @@ mod linux {
             let stream = unsafe { UnixStream::from_raw_fd(conn_fd) };
             std::thread::spawn(move || {
                 if let Err(err) = serve_connection(stream) {
-                    eprintln!("yl-agent session error: {err:#}");
+                    eprintln!("yld session error: {err:#}");
                 }
             });
         }
@@ -135,13 +135,13 @@ mod linux {
             .context("decode guest control request")?;
         let response = match request {
             GuestRequest::Ping => GuestEvent::Pong {
-                agent_version: env!("CARGO_PKG_VERSION").to_owned(),
+                version: env!("CARGO_PKG_VERSION").to_owned(),
                 pid: 1,
             },
             GuestRequest::Quiesce | GuestRequest::PostRestore { .. } => GuestEvent::Ack,
             GuestRequest::ExecStart { .. } | GuestRequest::ExecSignal { .. } | _ => {
                 GuestEvent::Error {
-                    code: AgentErrorCode::Unimplemented,
+                    code: GuestErrorCode::Unimplemented,
                     message: "streaming command execution lands in milestone M1".to_owned(),
                 }
             }

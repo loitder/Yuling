@@ -12,7 +12,7 @@ Keep this file minimal as a routing index. Detailed rules live in skills and `do
 
 ## Core Invariants
 
-- **Go/Rust boundary**: `yl-master` / `ylet` / `ylctl` in Go; `yl-shim` (`containerd-shim-yuling-v2`, lightweight `ttrpc` over UDS — no `tonic`/`hyper`/`h2`) and `yl-agent` in Rust; no Lua/OpenResty.
+- **Go/Rust boundary**: `yl-master` / `ylet` / `ylctl` in Go; `yl-shim` (`containerd-shim-yuling-v2`, lightweight `ttrpc` over UDS — no `tonic`/`hyper`/`h2`) and `yld` in Rust; no Lua/OpenResty.
 - **Dynamic nodes**: `ylet` registers and heartbeats to `yl-master` via `ClusterService`; never hardcode static node endpoints in `yl-master`.
 - **Thin `cmd/`**: `cmd/<svc>/` only wires CLI/options; runtime `Config`/`Server` lives in `internal/<svc>/`; only `pkg/app/config.go` imports `viper`.
 - **High-signal tests only**: test state machines, concurrency, protocol/security boundaries, and real bug regressions; never write boilerplate tests for flag parsers, help text, constants, or Fake pass-through wrappers.

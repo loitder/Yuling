@@ -2,10 +2,10 @@
 
 面向 AI Agent（Coding、Computer-Use 与 Agentic RL Rollout）的高性能硬件级隔离 MicroVM 沙箱底座。
 
-采用 **「Go 控制面/节点编排 (`yl-master` / `ylet` / `ylctl`) → `containerd` → Rust 隔离运行时 (`yl-shim` / `yl-agent`)」** 分层架构，以 `containerd-shim-v2` + `ttrpc` 作为清晰的 Go/Rust 跨语言边界：
+采用 **「Go 控制面/节点编排 (`yl-master` / `ylet` / `ylctl`) → `containerd` → Rust 隔离运行时 (`yl-shim` / `yld`)」** 分层架构，以 `containerd-shim-v2` + `ttrpc` 作为清晰的 Go/Rust 跨语言边界：
 * **Go 控制面与节点编排（`yl-master`、`ylet`、`ylctl`）**：`yl-master` 与 `ylet` 均按 `onexstack/onex` 三层架构组织（`handler/{http,grpc}` → `biz` → `store`/`runtime` + `model`），北向 E2B REST / MCP 适配层仅依赖 `biz.IBiz` 接口；`ylet` 原生对接 `containerd` Go SDK 与 `ttrpc` 扩展通道，向控制面提供标准 gRPC `Node API v1`。
 * **Rust 隔离运行时（`containerd-shim-yuling-v2` / `crates/yl-shim`）**：实现标准 `containerd-shim-v2`（`io.containerd.yuling.v2`）与轻量 `ttrpc` `ShimExtService`（零 `tonic`/`hyper`/`h2` 依赖），承载宿主机 KVM / XFS `FICLONE` / `userfaultfd` / TUN 探针及后续 `yl-vmm`、`yl-cow`、`yl-net` 无 GC 热路径。
-* **Rust 客体守护进程（`yl-agent`）**：静态编译 `musl` PID 1（体积约 `~520 KiB`，常驻内存 `<2 MiB`），零后台 GC 脏页开销，通过带外 `virtio-vsock` 承载多路流式 `Exec`、PTY、文件与快照后状态重置。
+* **Rust 客体守护进程（`yld`）**：静态编译 `musl` PID 1（体积约 `~520 KiB`，常驻内存 `<2 MiB`），零后台 GC 脏页开销，通过带外 `virtio-vsock` 承载多路流式 `Exec`、PTY、文件与快照后状态重置。
 
 详细架构设计与调研请阅读：
 * [Yuling 总体架构设计与工程路线图](docs/architecture.md)
@@ -39,7 +39,7 @@ Yuling/
 ├── internal/
 │   ├── ylmaster/               # 控制面服务（onex 三层：handler/{http,grpc} -> biz -> store/memory + model）
 │   ├── ylet/                   # Go 计算节点代理（handler/grpc -> biz -> runtime + registrar）
-│   ├── nodeclient/             # 支持 Unix Socket (单机) 与 TCP/gRPC (集群) 的 ylet 客户端
+│   ├── nodeclient/             # 面向 ylet 的 TCP/gRPC 客户端与端点解析
 │   ├── shimclient/             # 面向 Rust yl-shim 的 ttrpc over UDS 扩展客户端
 │   └── ylctl/cmd/              # ylctl 的模块化 Cobra 子命令树 (status/doctor/version/util)
 ├── cmd/
@@ -49,8 +49,8 @@ Yuling/
 ├── crates/
 │   ├── yl-shim-api/            # 基于纯 Rust ttrpc-codegen 从 api/proto 直接生成的 ttrpc 契约
 │   ├── yl-shim/                # containerd-shim-yuling-v2 (shim-v2 骨架 + ttrpc ShimExtService + 内核探针)
-│   ├── yl-proto/               # Rust yl-shim <-> yl-agent 共享的 vsock 有界帧协议
-│   └── yl-agent/               # Guest MicroVM 内部静态编译的 PID 1 守护进程
+│   ├── yl-proto/               # Rust yl-shim <-> yld 共享的 vsock 有界帧协议
+│   └── yld/                    # Guest MicroVM 内部静态编译的 PID 1 守护进程
 ├── docs/
 │   ├── architecture.md         # Yuling 架构设计、ADR 与 M0–M5 里程碑蓝图
 │   ├── api-design.md           # 跨语言 API 契约治理与协议分层设计（ADR-002）
@@ -81,7 +81,7 @@ Yuling/
 make setup-hooks    # 配置本地 Git core.hooksPath=.githooks（启用提交规范与 AI 归属校验）
 make proto          # 执行 buf lint 并从 api/proto 重新生成 Go Protobuf/gRPC/ttrpc 桩代码
 make check          # 运行 proto-check + Go (gofmt/vet/test -race) + Rust (fmt/clippy 三目标/test) 全量检查
-make build          # 交叉编译 ARM64 Linux 全套产物 (yl-master, ylet, ylctl, containerd-shim-yuling-v2, yl-agent)
+make build          # 交叉编译 ARM64 Linux 全套产物 (yl-master, ylet, ylctl, containerd-shim-yuling-v2, yld)
 make build-x86_64   # 交叉编译 x86_64 Linux 全套产物
 make build-all      # 同时构建 ARM64 与 x86_64 双架构全部五个静态二进制
 ```

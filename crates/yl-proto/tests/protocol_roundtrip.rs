@@ -1,6 +1,6 @@
 use std::io::Cursor;
 use yl_proto::{
-    AgentErrorCode, FrameError, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
+    FrameError, GuestErrorCode, GuestEvent, GuestRequest, MAX_CONTROL_FRAME_BYTES,
     MAX_EVENT_FRAME_BYTES, OutputStream, SandboxId, read_frame, write_frame,
 };
 
@@ -65,7 +65,7 @@ fn events_and_error_variants_preserve_binary_chunks() {
     let mut wire = Vec::new();
     let events = [
         GuestEvent::Pong {
-            agent_version: "0.1.0".to_owned(),
+            version: "0.1.0".to_owned(),
             pid: 1,
         },
         GuestEvent::OutputChunk {
@@ -73,7 +73,7 @@ fn events_and_error_variants_preserve_binary_chunks() {
             data: vec![0x00, 0xff, b'\n', b'A'],
         },
         GuestEvent::Error {
-            code: AgentErrorCode::Unimplemented,
+            code: GuestErrorCode::Unimplemented,
             message: "scheduled for M1".to_owned(),
         },
         GuestEvent::ExecExit {

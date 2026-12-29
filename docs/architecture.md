@@ -16,14 +16,14 @@ Yuling 的设计明确界定对 **`onexstack/onex`**、**`CubeSandbox`** 与 **`
 | **集群编排与调谐控制面** | `CubeMaster`（命令式热路径）+ K8s `scheduler` / `controller-manager` + `onex` 三层 | Go **`internal/ylmaster/{handler,biz,scheduler,controller,store,model}`** | **混合双引擎**：创建/恢复/Fork 走同步命令式热路径（保 `<80–250ms` 延迟，带幂等 `request_id` 与调度 `Reserve` 防并发超卖）；Lease/Idle/TTL/WarmPool/快照同步走 K8s 水平触发 `controller/` Reconciler |
 | **状态与路由双存储** | `CubeSandbox`（MySQL/PG + Redis + S3）；`onex`（DB + Redis） | **`MetadataStore`**（Memory/SQLite → PostgreSQL）+ **`CoordStore`**（Memory → Redis） | **双存储职责分离**：关系型存储管模板/快照 DAG/沙箱账本/配额/Job；Redis 专管路由表、节点端点、分布式锁与 Route Invalidation Stream（由 `internal/coordkey` 单包统一构造 Key） |
 | **重型模板构建** | `CubeTemplateCenter`（独立 Go 服务，不直连计算节点） | 独立 Go 组件 **`yl-builder`**（M3/M4 拆出） | **特权与 I/O 隔离**：将 OCI 镜像解包、`mkfs.ext4` 与制品上传 S3 从 `yl-master` 剥离，避免特权暴露与 I/O 尖峰拖慢控制面 SLO |
-| **数据面入口代理** | `CubeProxy`（OpenResty / Lua，直连 `NodeIP:hostPort`） | 独立纯 Go 组件 **`yl-proxy`**（零 Gin，原生 `net/http` + `h2c`） | **架构对齐、数据面彻底绕过 `ylet`**：业务端口预览（`<port>-<id>.domain` / Path 双模式）直连 `NodeIP:hostPort → yl-net → VM`；E2B `envd`/Agent 指令经节点轻量 `vsock` 隧道直连 `yl-agent`，**零中转经过 `ylet` 控制面** |
+| **数据面入口代理** | `CubeProxy`（OpenResty / Lua，直连 `NodeIP:hostPort`） | 独立纯 Go 组件 **`yl-proxy`**（零 Gin，原生 `net/http` + `h2c`） | **架构对齐、数据面彻底绕过 `ylet`**：业务端口预览（`<port>-<id>.domain` / Path 双模式）直连 `NodeIP:hostPort → yl-net → VM`；E2B `envd`/Agent 指令经节点轻量 `vsock` 隧道直连 `yld`，**零中转经过 `ylet` 控制面** |
 | **零信任出向网关** | `CubeEgress`（OpenResty L7 TPROXY MITM） | 独立纯 Go 组件 **`yl-egress`** | **架构对齐、栈优化**：透明 DNS 防隧道 + 域名白名单 + TLS MITM 零密钥凭证代注，纯 Go 单静态二进制交付 |
 | **节点编排代理** | `Cubelet`（Go）/ `kubelet`（Go） | Go **`ylet`**（纯控制面，零热路径业务流量） | **100% 对齐**：原生使用 `containerd` Go SDK、按 `sandbox_id` 路由 `ttrpc` `ShimExtService`、负责 `ClusterService` 租约心跳、本地空闲流量观测与 CNI/卷编排 |
 | **容器运行时标准层** | `containerd` + `CubeShim`（Rust `shim-v2` + `--print-capabilities`） | **`containerd`** + Rust **`yl-shim`**（`containerd-shim-yuling-v2`） | **标准对齐 + 能力边界厘清**：节点级预检走 `doctor` 与编译期 `--print-capabilities`（零创建热路径探测）；沙箱级扩展内嵌于每沙箱 shim 的 `ttrpc` 栈（零 `tonic`/`hyper`/`h2`，RSS `<3 MiB`），同时可直接作为 K8s `RuntimeClass` 对接 `agent-sandbox` |
 | **虚拟化引擎 VMM** | `CubeHypervisor`（自研 `rust-vmm` + KVM） | Rust **`crates/yl-vmm`**（`Hypervisor` Trait） | **两步走平滑复刻**：M1–M4 先用 `FirecrackerDriver` 跑通全链路；M5 沿同一 Trait 复刻自研 `RustVmmDriver`（`<5 MiB` 内存开销） |
 | **CoW 与时间机器** | `CubeCoW` + `Cubestor`（XFS `FICLONE` + `FOLLOW` 复用父卷页缓存） | Rust **`crates/yl-cow`**（可作 Snapshotter） | **核心对齐并规避冷读陷阱**：XFS `FICLONE` 磁盘 $O(1)$ 克隆 + **父卷只读基线 fd 复用（类 `FOLLOW`）/`UFFD_FEATURE_MINOR_SHMEM`** 消除新 `inode` 页缓存冷读 + 增量脏页快照树 + 同步本地提交与异步远端同步 |
 | **虚拟网络数据面** | `CubeVS`（3 段 TC eBPF + 三段端口物理隔离） | **`crates/yl-net`** / CNI 插件 | **渐进对齐**：M1 起即固化三段端口物理隔离（`10k-19k` / `20k-29k` / `30k-65k`）与每实例 `netns` 1:1 NAT；M4 升级 3 段 TC eBPF 虚拟交换机与原子 DNS 学习 |
-| **客体守护进程** | 双进程：`cube-agent` (`vsock`) + `envd` (TCP `:49983`) | Rust **`yl-agent`**（PID 1，`~520 KiB` musl，`virtio-vsock` 多路流式帧） | **单进程带外优先 + 可选逃生舱**：Guest 零网络依赖、零 GC 脏页、单 Exec 独立 cgroup2 隔离；由 `yl-proxy` / 节点 `vsock` 隧道透明桥接 E2B `envd`，同时保留模板内启用原生 `envd` 的兼容能力 |
+| **客体守护进程** | 双进程：`cube-agent` (`vsock`) + `envd` (TCP `:49983`) | Rust **`yld`**（PID 1，`~520 KiB` musl，`virtio-vsock` 多路流式帧） | **单进程带外优先 + 可选逃生舱**：Guest 零网络依赖、零 GC 脏页、单 Exec 独立 cgroup2 隔离；由 `yl-proxy` / 节点 `vsock` 隧道透明桥接 E2B `envd`，同时保留模板内启用原生 `envd` 的兼容能力 |
 | **跨语言契约治理** | `openapi.yml` + `pkgs/proto/` + `CubeShim/protoc/` | `api/proto/` + `buf v2` + Rust `ttrpc-codegen` | **单一事实来源（SSOT）**：零系统 `protoc` 依赖，Go/Rust 双栈自动生成并在 `make check` 强校验防漂移 |
 
 ### 五项架构红线
@@ -45,7 +45,7 @@ Yuling 的设计明确界定对 **`onexstack/onex`**、**`CubeSandbox`** 与 **`
 | 阵营 | 归属组件 | 核心原因 |
 | :--- | :--- | :--- |
 | **Go 平面** | `yl-master`、`yl-proxy`、`yl-egress`、`yl-builder`、`ylet`、`ylctl` | 1. `containerd` 官方客户端（`containerd/v2/client`）、OCI Spec、CNI/CSI 与 K8s 生态均为 Go 一等公民；<br>2. L7 反向代理、`crypto/tls` MITM、Streamable MCP、Redis/PG 编排与 Reconciler 工程效率极高；<br>3. 不触碰 `setns`、`userfaultfd`、KVM `ioctl` 等与 Go M:N 调度器/GC 冲突的内核热路径。 |
-| **Rust 平面** | `yl-shim`、`yl-vmm`、`yl-cow`、`yl-net`、`yl-agent`、`yl-proto`、`yl-shim-api` | 1. **Per-Sandbox 极低常驻内存**：`yl-shim` 统一使用轻量 `ttrpc`（零 `tonic`/`hyper`/`h2`，RSS `<3 MiB`）、`yl-vmm`（终态 `<5 MiB`）、`yl-agent`（`~520 KiB` 静态 `musl`，常驻 `<2 MiB`）；<br>2. **无 GC 尾延迟抖动**：`userfaultfd` 缺页恢复前 100ms 密集触发数千次 4KB 缺页中断，无 GC STW 才能稳定压进 `<80ms`；<br>3. **OS 线程级内核操作安全**：`setns`、`chroot`、`seccomp-bpf`、`pidfd`、`ioctl(FICLONE)` 与 KVM 交互完全可控。 |
+| **Rust 平面** | `yl-shim`、`yl-vmm`、`yl-cow`、`yl-net`、`yld`、`yl-proto`、`yl-shim-api` | 1. **Per-Sandbox 极低常驻内存**：`yl-shim` 统一使用轻量 `ttrpc`（零 `tonic`/`hyper`/`h2`，RSS `<3 MiB`）、`yl-vmm`（终态 `<5 MiB`）、`yld`（`~520 KiB` 静态 `musl`，常驻 `<2 MiB`）；<br>2. **无 GC 尾延迟抖动**：`userfaultfd` 缺页恢复前 100ms 密集触发数千次 4KB 缺页中断，无 GC STW 才能稳定压进 `<80ms`；<br>3. **OS 线程级内核操作安全**：`setns`、`chroot`、`seccomp-bpf`、`pidfd`、`ioctl(FICLONE)` 与 KVM 交互完全可控。 |
 
 ### 2.2 为什么坚持保留 `ylet -> containerd -> yl-shim`？
 
@@ -108,9 +108,9 @@ flowchart TB
     end
 
     subgraph GuestPlane["平面五: MicroVM 硬件隔离沙箱 (独立 Guest Linux Kernel)"]
-        AGENT["yl-agent (Rust PID 1, ~520 KiB musl)\nvirtio-vsock 多路流式 Exec/PTY/Files | cgroup2 | PostRestore"]
+        YLD["yld (Rust PID 1, ~520 KiB musl)\nvirtio-vsock 多路流式 Exec/PTY/Files | cgroup2 | PostRestore"]
         TASK["用户任务进程 / Web 服务 / 内部 Docker"]
-        AGENT --> TASK
+        YLD --> TASK
     end
 
     SDK -->|"控制面 E2B REST"| API_H
@@ -132,7 +132,7 @@ flowchart TB
 
     CTRD <-->|"shim-v2 ttrpc"| SHIM
     YLET <-->|"Per-Sandbox ShimExt ttrpc"| SHIM
-    SHIM <-->|"virtio-vsock 流式帧 (yl-proto)"| AGENT
+    SHIM <-->|"virtio-vsock 流式帧 (yl-proto)"| YLD
     VMM -.->|"KVM"| GuestPlane
     COW -.->|"virtio-blk + UFFD"| GuestPlane
     NET <==>|"TAP / virtio-net"| TASK
@@ -142,12 +142,12 @@ flowchart TB
 ### 典型端到端请求流
 
 1. **沙箱创建（`POST /sandboxes` — 同步快路径）**：
-   `SDK` → `yl-master`（鉴权、配额、幂等 `request_id` 校验 → `scheduler` 过滤/打分并乐观 `Reserve` 资源 → 写 `MetadataStore` `Creating` 态）→ `gRPC SandboxService` → 目标节点 `ylet` → `containerd` 准备镜像与 `yl-cow` `FICLONE` CoW 磁盘 → 拉起每沙箱 `yl-shim` → `yl-vmm` 从预热快照瞬时恢复（挂载 UFFD）→ `yl-agent` 执行 `PostRestore` → `yl-net` 分配 `20000–29999` 宿主机映射端口 → `yl-master` 通过 Lua 原子脚本写入 `CoordStore` 路由与归属锁、广播 Route Stream 失效事件，置为 `Running` 返回。
+   `SDK` → `yl-master`（鉴权、配额、幂等 `request_id` 校验 → `scheduler` 过滤/打分并乐观 `Reserve` 资源 → 写 `MetadataStore` `Creating` 态）→ `gRPC SandboxService` → 目标节点 `ylet` → `containerd` 准备镜像与 `yl-cow` `FICLONE` CoW 磁盘 → 拉起每沙箱 `yl-shim` → `yl-vmm` 从预热快照瞬时恢复（挂载 UFFD）→ `yld` 执行 `PostRestore` → `yl-net` 分配 `20000–29999` 宿主机映射端口 → `yl-master` 通过 Lua 原子脚本写入 `CoordStore` 路由与归属锁、广播 Route Stream 失效事件，置为 `Running` 返回。
 2. **业务端口访问与命令执行（彻底绕过 `ylet`）**：
    - **Web / TCP 端口预览**：`SDK/浏览器` → `yl-proxy`（验签 Access Token，查 `CoordStore` 获取 `HostID → NodeIP` 与 `hostPort`；若 `Paused` 则先回调 `yl-master` 执行 Wake-on-Access）→ **直连 `NodeIP:hostPort` → `yl-net` (NAT/eBPF) → Guest 服务**；
-   - **Exec / PTY / Files（带外 E2B `envd` / MCP）**：`SDK` → `yl-proxy` → 节点侧轻量 `vsock` 数据隧道直连对应沙箱 `yl-shim` → `virtio-vsock` → `yl-agent` 多路并发流式返回（若模板选择启用原生 `envd`，亦可走端口预览链路直达 `:49983`）。
+   - **Exec / PTY / Files（带外 E2B `envd` / MCP）**：`SDK` → `yl-proxy` → 节点侧轻量 `vsock` 数据隧道直连对应沙箱 `yl-shim` → `virtio-vsock` → `yld` 多路并发流式返回（若模板选择启用原生 `envd`，亦可走端口预览链路直达 `:49983`）。
 3. **时间机器（`Snapshot / Fork / Rollback`）**：
-   `yl-master` → `ylet` → 目标沙箱 `yl-shim` (`ShimExtService`) → `yl-agent` 执行 `Quiesce` → `yl-vmm` 暂停 vCPU → `yl-cow` 执行磁盘 `ioctl(FICLONE)` 与增量脏页落盘（本地毫秒级提交立即返回，后台异步同步至 S3/JuiceFS 并由 `SnapshotSyncController` 更新 `remote_status=ready`）。
+   `yl-master` → `ylet` → 目标沙箱 `yl-shim` (`ShimExtService`) → `yld` 执行 `Quiesce` → `yl-vmm` 暂停 vCPU → `yl-cow` 执行磁盘 `ioctl(FICLONE)` 与增量脏页落盘（本地毫秒级提交立即返回，后台异步同步至 S3/JuiceFS 并由 `SnapshotSyncController` 更新 `remote_status=ready`）。
 
 ---
 
@@ -177,8 +177,8 @@ flowchart TB
 | `crates/yl-vmm/` | Rust | **M1 新增** | `Hypervisor` Trait 抽象层（M1 `FirecrackerDriver` → M5 自研 `RustVmmDriver`） |
 | `crates/yl-cow/` | Rust | **M1/M2 新增** | XFS `FICLONE` + `FOLLOW` 页缓存复用 + `userfaultfd` 缺页服务 + 增量脏页快照树 |
 | `crates/yl-net/` | Rust | **M1/M4 新增** | 三段端口隔离 + Per-VM 独立 `netns` 1:1 NAT → 3 段 TC eBPF 虚拟交换机 |
-| `crates/yl-proto/` | Rust | **M0.5 已落地** | `yl-shim` ↔ `yl-agent` 共享的 `virtio-vsock` 4B-BE 有界帧协议（M1 升级多路流式 Exec/PTY/Files） |
-| `crates/yl-agent/` | Rust | **M0.5 已落地** | Guest MicroVM PID 1（`~520 KiB` 静态 `musl`）：M1 接入流式并发 Exec、cgroup2 隔离、PTY、文件与 `PostRestore` |
+| `crates/yl-proto/` | Rust | **M0.5 已落地** | `yl-shim` ↔ `yld` 共享的 `virtio-vsock` 4B-BE 有界帧协议（M1 升级多路流式 Exec/PTY/Files） |
+| `crates/yld/` | Rust | **M0.5 已落地** | Guest MicroVM PID 1（`~520 KiB` 静态 `musl`）：M1 接入流式并发 Exec、cgroup2 隔离、PTY、文件与 `PostRestore` |
 | `hack/lima/` | YAML / Shell | **M0.5 已落地** | macOS 本地嵌套 KVM + 40GiB XFS (`reflink=1`) + `containerd` 一体化真机冒烟底座 |
 
 ---
@@ -195,7 +195,7 @@ flowchart TB
 | **4. 集群节点编排层** | `yl-master` (Go) → `ylet` (Go) | **标准 gRPC**（`api/proto/yuling/node/v1/`） | 单机 UDS / 集群 mTLS HTTP/2、变更类 RPC 幂等 `request_id`、OTel `traceparent` 透传 |
 | **5. 外置插件层** | `yl-master` / `ylet` ↔ 外部插件 | **标准 gRPC**（`api/proto/yuling/plugin/v1/`） | `SchedulerPlugin`（Filter/Score）与 `VolumePlugin`（Mount/Unmount/Presign） |
 | **6. 节点运行时层** | `containerd` / `ylet` (Go) ↔ `yl-shim` (Rust) | **标准 `shim-v2` + `ShimExtService`（统一 `ttrpc` over UDS）** | 唯一 Go↔Rust 跨语言契约（`shim_ext.proto`）；`yl-shim` 零 `tonic`/`hyper`/`h2`；编译期 `--print-capabilities` 实现零热路径探测 |
-| **7. 客体带外层** | `yl-shim` (Rust) ↔ `yl-agent` (Rust) | **`virtio-vsock` 4B-BE 有界帧**（`crates/yl-proto`） | 每并发操作独立 `vsock` 流（`CONNECT 9000`），不依赖 Guest `eth0` |
+| **7. 客体带外层** | `yl-shim` (Rust) ↔ `yld` (Rust) | **`virtio-vsock` 4B-BE 有界帧**（`crates/yl-proto`） | 每并发操作独立 `vsock` 流（`CONNECT 9000`），不依赖 Guest `eth0` |
 
 ### 5.2 生产级控制面治理、双存储与防脑裂基线
 
@@ -220,7 +220,7 @@ flowchart TB
   - M1–M2 先用独立 `netns` + 1:1 NAT 实现 0ms 联网；M4 升级 3 段 TC eBPF（`from_cube` / `from_world` / `from_envoy`）及原子 DNS 学习注回。
 - **五大克隆状态重置**：
   1. `vmgenid` 驱动内核 CSPRNG 立即重播；
-  2. `yl-agent` 收到 `PostRestore` 后向预热用户态解释器注入重播种钩子；
+  2. `yld` 收到 `PostRestore` 后向预热用户态解释器注入重播种钩子；
   3. `ptp_kvm`（`/dev/ptp0`）纳秒级瞬时校时，杜绝 TLS 证书时间错乱；
   4. `netns` / eBPF 1:1 NAT 消除 IP/MAC 冲突；
   5. 快照前 `Quiesce` 刷盘并清理悬挂外部 TCP 连接。
@@ -230,7 +230,7 @@ flowchart TB
 ## 六、分阶段交付路线图（M0 → M5）
 
 ### M0：工程底座与 Protobuf/gRPC 契约基线（已完成）
-- 完成 Go + Rust Monorepo 骨架、`buf` 零 `protoc` 工具链、宿主机五大内核探针、`yl-agent` 静态 `musl` 二进制及双架构交叉编译与 Lima 嵌套 KVM 验证。
+- 完成 Go + Rust Monorepo 骨架、`buf` 零 `protoc` 工具链、宿主机五大内核探针、`yld` 静态 `musl` 二进制及双架构交叉编译与 Lima 嵌套 KVM 验证。
 
 ### M0.5：架构边界对齐与 2.0 骨架校准（已完成）
 - 将 `ylet` 迁移至 Go 并原生接入 `containerd/v2/client`；
@@ -242,7 +242,7 @@ flowchart TB
 - `crates/yl-vmm`：定义 `Hypervisor` Trait 并落地 `FirecrackerDriver`（API Socket / Jailer / cgroup2 / `pidfd`）；
 - `crates/yl-cow`：实现 XFS `FICLONE` 零拷贝 rootfs 派生与 `containerd` 镜像模板对接；
 - `crates/yl-net`：落地三段端口隔离 + Per-VM `netns` + TAP + 1:1 NAT；
-- `crates/yl-proto` & `crates/yl-agent`：升级多路流式 `vsock` 帧协议，支持长连接并发 `Exec`（cgroup2 精准超时强杀）、PTY 与分片文件读写；
+- `crates/yl-proto` & `crates/yld`：升级多路流式 `vsock` 帧协议，支持长连接并发 `Exec`（cgroup2 精准超时强杀）、PTY 与分片文件读写；
 - `crates/yl-shim`：将 `ShimExtService` 内嵌至每沙箱 `containerd-shim-yuling-v2`（确定性 `run/shims/<id>/ext.sock`），实现 `ylet` 重启无损重连；
 - `internal/ylmaster`：落地 `scheduler/`（Filter/Score/Reserve）、`controller/lease.go` 与单机沙箱创建（幂等 `request_id`）/执行/销毁及 `pkg/telemetry` 基础埋点。
 - **验收 SLO**：单机稳定并发 `50+` 联网 MicroVM，冷启动 `<250ms`，单命令超时不毁沙箱；重启 `ylet` 不中断运行中沙箱。

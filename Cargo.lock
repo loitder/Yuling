@@ -2066,15 +2066,6 @@ dependencies = [
 ]
 
 [[package]]
-name = "yl-agent"
-version = "0.1.0"
-dependencies = [
- "anyhow",
- "libc",
- "yl-proto",
-]
-
-[[package]]
 name = "yl-proto"
 version = "0.1.0"
 dependencies = [
@@ -2111,6 +2102,15 @@ dependencies = [
  "protobuf",
  "ttrpc",
  "ttrpc-codegen",
+]
+
+[[package]]
+name = "yld"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "libc",
+ "yl-proto",
 ]
 
 [[package]]

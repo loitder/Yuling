@@ -102,7 +102,7 @@ build-aarch64:
 	$(ZIGBUILD) --release --target $(TARGET_AARCH64) --workspace --bins
 	mkdir -p $(DIST_DIR)/linux-arm64
 	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/containerd-shim-yuling-v2 $(DIST_DIR)/linux-arm64/containerd-shim-yuling-v2
-	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/yl-agent $(DIST_DIR)/linux-arm64/yl-agent
+	cp $(CARGO_TARGET_DIR)/$(TARGET_AARCH64)/release/yld $(DIST_DIR)/linux-arm64/yld
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/yl-master ./cmd/yl-master
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/ylet ./cmd/ylet
 	CGO_ENABLED=0 GOOS=linux GOARCH=arm64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-arm64/ylctl ./cmd/ylctl
@@ -112,7 +112,7 @@ build-x86_64:
 	$(ZIGBUILD) --release --target $(TARGET_X86_64) --workspace --bins
 	mkdir -p $(DIST_DIR)/linux-amd64
 	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/containerd-shim-yuling-v2 $(DIST_DIR)/linux-amd64/containerd-shim-yuling-v2
-	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/yl-agent $(DIST_DIR)/linux-amd64/yl-agent
+	cp $(CARGO_TARGET_DIR)/$(TARGET_X86_64)/release/yld $(DIST_DIR)/linux-amd64/yld
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/yl-master ./cmd/yl-master
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/ylet ./cmd/ylet
 	CGO_ENABLED=0 GOOS=linux GOARCH=amd64 go build -trimpath -ldflags="$(GO_LDFLAGS)" -o $(DIST_DIR)/linux-amd64/ylctl ./cmd/ylctl

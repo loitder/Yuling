@@ -1,6 +1,6 @@
 [package]
-name = "yl-agent"
-description = "Minimal static PID 1 guest daemon inside Yuling Firecracker MicroVMs"
+name = "yld"
+description = "Minimal static PID 1 guest daemon inside Yuling MicroVMs"
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true

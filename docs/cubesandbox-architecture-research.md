@@ -414,14 +414,14 @@ MicroVM 沙箱存在大量标准容器运行时（OCI / CRI）没有的扩展原
 
 ## 六、与 Yuling（御灵）架构对照与工程借鉴
 
-对照当前工作区 [docs/architecture.md](architecture.md) 与 [docs/api-design.md](api-design.md) 中的 **Yuling 2.0（「Go `yl-master` / `yl-proxy` / `yl-egress` / `ylet` → `containerd` → Rust `yl-shim` (`ttrpc`) → `yl-vmm` / `yl-cow` / `yl-net` + Rust `yl-agent`」）** 架构，两者已全面对齐 `containerd-shim-v2` 工业分层，同时在技术栈收敛与控制面工程化上各有侧重：
+对照当前工作区 [docs/architecture.md](architecture.md) 与 [docs/api-design.md](api-design.md) 中的 **Yuling 2.0（「Go `yl-master` / `yl-proxy` / `yl-egress` / `ylet` → `containerd` → Rust `yl-shim` (`ttrpc`) → `yl-vmm` / `yl-cow` / `yl-net` + Rust `yld`」）** 架构，两者已全面对齐 `containerd-shim-v2` 工业分层，同时在技术栈收敛与控制面工程化上各有侧重：
 
 | 架构维度 | CubeSandbox（v0.9.x 生产集群） | Yuling 2.0（当前演进架构） | 借鉴与演进落地 |
 | :--- | :--- | :--- | :--- |
 | **语言栈与服务拆分** | 3 栈混编：Go (`Master`/`Cubelet`/`TC`/`Ops`) + Rust (`API`/`Shim`/`VMM`/`Cubestor`) + Lua/OpenResty (`Proxy`/`Egress`) | **纯 Go + Rust 双栈**：`yl-master` 逻辑拆分（`onex` 三层 + `scheduler`/`controller`）、部署先合后分；`yl-proxy`/`yl-egress`/`yl-builder` 统一用纯 Go | 摒弃 OpenResty/Lua 第三运行栈；同时充分吸收 `CubeMaster` 无状态化、`CubeTemplateCenter` 特权构建隔离与 `Redis` 共享命名空间契约（在 Go 侧由单一 `internal/coordkey` 包强类型共享） |
 | **虚拟化与容器运行时** | `Cubelet` → `containerd` → `CubeShim` (`--print-capabilities` + `UpdateTask` 扩展) → `RustVMM` | `ylet` → `containerd` → `yl-shim` (`containerd-shim-yuling-v2`，统一 `ttrpc` `ShimExtService` + `--print-capabilities`) → `Hypervisor` Trait（M1 Firecracker → M5 `rust-vmm`） | 已吸收 `--print-capabilities` 编译期零探测机制；每沙箱 `yl-shim` 复用 `ttrpc` 栈保持 `<3 MiB` RSS，并原生具备 K8s `RuntimeClass` 双栖能力 |
 | **数据面入口与分流** | `CubeProxy`（Host/Path 双模式）直连 `NodeIP:hostPort` → `CubeVS` → VM，完全绕过 `Cubelet` | `yl-proxy`（纯 Go，零 Gin）直连 `NodeIP:hostPort` → `yl-net` → VM；Agent 指令走节点 `vsock` 数据隧道直连 `yl-shim`，**彻底绕过 `ylet` 控制面** | 已将“数据面零中转绕过节点控制代理”固化为 Yuling 2.0 架构红线，并采纳 Host/Path 双路由模式 |
-| **Guest 侧架构** | 双进程（`cube-agent` `vsock` + `envd` TCP `:49983`） | 单 Rust 静态 PID 1 `yl-agent`（`~520 KiB` musl，`vsock` 多路流式帧 + cgroup2 隔离），保留模板内可选原生 `envd` 逃生舱 | 守住单进程低内存与无网络依赖的带外控管优势，同时兼容 E2B `envd` 生态 |
+| **Guest 侧架构** | 双进程（`cube-agent` `vsock` + `envd` TCP `:49983`） | 单 Rust 静态 PID 1 `yld`（`~520 KiB` musl，`vsock` 多路流式帧 + cgroup2 隔离），保留模板内可选原生 `envd` 逃生舱 | 守住单进程低内存与无网络依赖的带外控管优势，同时兼容 E2B `envd` 生态 |
 | **存储与页缓存优化** | 本地 XFS `FICLONE` + `Cubestor`（`local`+`share` Overlay + **`FOLLOW` 复用父卷 Page Cache**） | `crates/yl-cow`（XFS `FICLONE` + **父卷只读基线 fd 复用 / `UFFD_FEATURE_MINOR_SHMEM`** + 增量脏页快照 + 同步本地提交/异步远端同步） | **核心借鉴**：提前规避 XFS `FICLONE` 新 `inode` 导致的 Page Cache 冷读瓶颈，并解耦本地毫秒级快照提交与后台远端同步 |
 | **网络与零信任出网** | `CubeVS`（3 段 TC eBPF，三段端口隔离 `10k-19k / 20k-29k / 30k-65k`，DNS 原子学习）+ `CubeEgress`（OpenResty TPROXY MITM） | `crates/yl-net`（M1 起即固化三段端口物理隔离 + `netns` NAT，M4 升级 3 段 TC eBPF）+ 纯 Go `yl-egress`（透明 DNS + TLS MITM 凭证代注） | 从 M1 起固化三段端口隔离规范，避免后期引入 eBPF Hairpin 时重做网络规划 |
 | **空闲检测、状态协同与防脑裂** | `Cubelet` 本地观测入站 TCP 流量；Pause 摘除拨号路由保留鉴权；Redis Stream 失效广播；宕机**禁止自动跨机驱逐** | 节点本地空闲观测 + `yl-master` 双存储（`MetadataStore` + `CoordStore`）+ K8s 风格 `controller/` Reconciler + 无 Fencing 不自动迁出共享存储沙箱 | 结合 CubeSandbox 防脑裂与防 Redis 写放大实践，以及 K8s 水平触发调谐自愈能力 |

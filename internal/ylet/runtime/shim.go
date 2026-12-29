@@ -131,7 +131,15 @@ func (p *ExecShimProber) ProbeHost(ctx context.Context, dataDir string) (*shimv1
 	}, nil
 }
 
-// CheckShim verifies that the containerd-shim-yuling-v2 executable is installed and runnable.
+type shimCapabilitiesJSON struct {
+	RuntimeID   string   `json:"runtime_id"`
+	ShimVersion string   `json:"shim_version"`
+	ExtProtocol string   `json:"ext_protocol"`
+	Features    []string `json:"features"`
+}
+
+// CheckShim verifies that the containerd-shim-yuling-v2 executable is installed
+// and emits a valid compile-time capability manifest via --print-capabilities.
 func (p *ExecShimProber) CheckShim(ctx context.Context) *nodev1.CheckItem {
 	resolved, err := exec.LookPath(p.binary)
 	if err != nil {
@@ -144,19 +152,42 @@ func (p *ExecShimProber) CheckShim(ctx context.Context) *nodev1.CheckItem {
 
 	probeCtx, cancel := context.WithTimeout(ctx, DefaultProbeTimeout)
 	defer cancel()
-	out, err := exec.CommandContext(probeCtx, resolved, "--version").CombinedOutput()
-	if err != nil {
+
+	cmd := exec.CommandContext(probeCtx, resolved, "--print-capabilities")
+	var stdout, stderr bytes.Buffer
+	cmd.Stdout = &stdout
+	cmd.Stderr = &stderr
+	if err := cmd.Run(); err != nil {
+		msg := strings.TrimSpace(stderr.String())
+		if msg != "" {
+			err = fmt.Errorf("%w (%s)", err, msg)
+		}
 		return &nodev1.CheckItem{
 			Name:   "yl_shim",
 			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
-			Detail: fmt.Sprintf("shim binary %s failed --version: %v", resolved, err),
+			Detail: fmt.Sprintf("shim binary %s failed --print-capabilities: %v", resolved, err),
+		}
+	}
+
+	var caps shimCapabilitiesJSON
+	if err := json.Unmarshal(stdout.Bytes(), &caps); err != nil || strings.TrimSpace(caps.RuntimeID) == "" {
+		return &nodev1.CheckItem{
+			Name:   "yl_shim",
+			Status: nodev1.CheckStatus_CHECK_STATUS_FAIL,
+			Detail: fmt.Sprintf("shim binary %s returned invalid --print-capabilities JSON", resolved),
 		}
 	}
 
 	return &nodev1.CheckItem{
 		Name:   "yl_shim",
 		Status: nodev1.CheckStatus_CHECK_STATUS_PASS,
-		Detail: fmt.Sprintf("%s (%s)", strings.TrimSpace(string(out)), resolved),
+		Detail: fmt.Sprintf(
+			"%s v%s (features=%s) (%s)",
+			caps.RuntimeID,
+			caps.ShimVersion,
+			strings.Join(caps.Features, ","),
+			resolved,
+		),
 	}
 }
 

@@ -14,14 +14,6 @@ import (
 	shimv1 "github.com/loitder/yuling/api/gen/go/yuling/shim/v1"
 )
 
-const (
-	// DefaultSocket is the default Unix domain socket path for standalone yl-shim diagnostics.
-	DefaultSocket = "/var/lib/yuling/run/yl-shim.sock"
-
-	// DefaultEndpoint is the default URI used to dial a standalone yl-shim extension socket.
-	DefaultEndpoint = "unix://" + DefaultSocket
-)
-
 // Client talks to a Rust yl-shim instance over ttrpc on a Unix domain socket.
 type Client struct {
 	endpoint   string

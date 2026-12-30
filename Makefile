@@ -26,7 +26,7 @@ DATA_DIR      ?= /var/lib/yuling
 ZIGBUILD := uv tool run --from cargo-zigbuild==0.23.4 --with ziglang==0.15.2 cargo-zigbuild zigbuild
 GO_LDFLAGS := -s -w
 
-.PHONY: help setup-hooks tools-proto proto proto-check check check-go check-rust build build-aarch64 build-x86_64 build-all lima-up lima-install lima-doctor lima-smoke lima-down
+.PHONY: help setup-hooks tools-proto proto proto-check check check-go check-rust build build-aarch64 build-x86_64 build-all lima-up lima-install lima-assets lima-doctor lima-smoke lima-smoke-m1 lima-down
 
 help:
 	@echo "Yuling Go + Rust development targets:"
@@ -39,8 +39,10 @@ help:
 	@echo "  make build-all     Cross-compile both Linux ARM64 and amd64 release bundles"
 	@echo "  make lima-up       Create/start the yuling-dev Lima VM (nested KVM + XFS reflink)"
 	@echo "  make lima-install  Build and install all 5 binaries into $(LIMA_INSTANCE)"
+	@echo "  make lima-assets   Download Firecracker/kernel and build minimal ext4 rootfs in $(LIMA_INSTANCE)"
 	@echo "  make lima-doctor   Run Rust containerd-shim-yuling-v2 doctor inside $(LIMA_INSTANCE)"
 	@echo "  make lima-smoke    Run full Go -> containerd / Rust yl-shim integration smoke test inside $(LIMA_INSTANCE)"
+	@echo "  make lima-smoke-m1 Run M1.1 real Firecracker MicroVM boot + yld vsock Ping smoke inside $(LIMA_INSTANCE)"
 	@echo "  make lima-down     Stop $(LIMA_INSTANCE)"
 
 setup-hooks:
@@ -130,6 +132,12 @@ lima-up:
 lima-install: build-aarch64
 	bash hack/lima/install.sh "$(LIMA_INSTANCE)" "$(DIST_DIR)/linux-arm64" "$(LIMA_BIN_DIR)"
 
+lima-assets: lima-install
+	limactl copy hack/lima/setup-m1-assets.sh "$(LIMA_INSTANCE):/tmp/yuling-setup-m1-assets.sh"
+	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox \
+		env YULING_BIN_DIR="$(LIMA_BIN_DIR)" YULING_DATA_DIR="$(DATA_DIR)" \
+		bash /tmp/yuling-setup-m1-assets.sh
+
 lima-doctor:
 	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox "$(LIMA_BIN_DIR)/containerd-shim-yuling-v2" doctor --data-dir "$(DATA_DIR)"
 
@@ -138,6 +146,12 @@ lima-smoke: lima-install
 	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox \
 		env YULING_BIN_DIR="$(LIMA_BIN_DIR)" YULING_DATA_DIR="$(DATA_DIR)" \
 		bash /tmp/yuling-smoke-m0.sh
+
+lima-smoke-m1: lima-assets
+	limactl copy hack/lima/smoke-m1-boot.sh "$(LIMA_INSTANCE):/tmp/yuling-smoke-m1-boot.sh"
+	limactl shell --workdir=/tmp "$(LIMA_INSTANCE)" sudo -u sandbox \
+		env YULING_BIN_DIR="$(LIMA_BIN_DIR)" YULING_DATA_DIR="$(DATA_DIR)" \
+		bash /tmp/yuling-smoke-m1-boot.sh
 
 lima-down:
 	limactl stop "$(LIMA_INSTANCE)"

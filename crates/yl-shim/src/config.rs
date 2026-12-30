@@ -2,6 +2,7 @@
 
 use serde::Serialize;
 use std::path::{Path, PathBuf};
+use yl_proto::SandboxId;
 
 /// Containerd shim-v2 runtime identifier (`io.containerd.yuling.v2`).
 pub const RUNTIME_ID: &str = "io.containerd.yuling.v2";
@@ -63,6 +64,12 @@ impl DataLayout {
     #[must_use]
     pub fn root(&self) -> &Path {
         &self.root
+    }
+
+    /// Per-sandbox runtime directory: VMM sockets and `console.log`.
+    #[must_use]
+    pub fn sandbox_run_dir(&self, id: &SandboxId) -> PathBuf {
+        self.root.join("run/sandboxes").join(id.as_str())
     }
 }
 

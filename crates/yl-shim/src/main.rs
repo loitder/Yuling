@@ -24,6 +24,7 @@ use yl_shim::shim_v2::run_shim_v2;
 use commands::{
     doctor::{DoctorCommand, doctor_execute},
     serve_ext::{ServeExtCommand, serve_ext_execute},
+    vm_smoke::{VmSmokeCommand, vm_smoke_execute},
 };
 
 const DEFAULT_LOG_DIR: &str = "/var/log/yuling/yl-shim";
@@ -37,7 +38,7 @@ const DAEMON_LOG_PREFIX: &str = "yl-shim-ext.log";
     version,
     about = "Yuling containerd-shim-v2 runtime, host readiness probes, and ShimExtService (ttrpc)",
     long_about = None,
-    override_usage = "containerd-shim-yuling-v2 <doctor|serve-ext|version|--print-capabilities> [OPTIONS]"
+    override_usage = "containerd-shim-yuling-v2 <doctor|serve-ext|vm-smoke|version|--print-capabilities> [OPTIONS]"
 )]
 struct Cli {
     /// Print compile-time runtime capabilities as JSON and exit.
@@ -61,6 +62,7 @@ impl Cli {
         match self.command {
             Some(Command::Doctor(cmd)) => doctor_execute(cmd),
             Some(Command::ServeExt(cmd)) => serve_ext_execute(cmd),
+            Some(Command::VmSmoke(cmd)) => vm_smoke_execute(cmd),
             Some(Command::Version) => {
                 println!(
                     "containerd-shim-yuling-v2 {} (runtime={})",
@@ -70,7 +72,7 @@ impl Cli {
                 Ok(ExitCode::SUCCESS)
             }
             None => Err(anyhow!(
-                "missing subcommand (expected doctor, serve-ext, version, or --print-capabilities)"
+                "missing subcommand (expected doctor, serve-ext, vm-smoke, version, or --print-capabilities)"
             )),
         }
     }
@@ -78,7 +80,9 @@ impl Cli {
     const fn log_mode(&self) -> LogMode {
         match self.command {
             Some(Command::ServeExt(_)) => LogMode::Daemon,
-            Some(Command::Doctor(_) | Command::Version) | None => LogMode::Cli,
+            Some(Command::Doctor(_) | Command::VmSmoke(_) | Command::Version) | None => {
+                LogMode::Cli
+            }
         }
     }
 }
@@ -95,6 +99,12 @@ enum Command {
         about = "Start the standalone ShimExtService ttrpc Unix socket server for Go ylet"
     )]
     ServeExt(ServeExtCommand),
+
+    #[command(
+        name = "vm-smoke",
+        about = "Run one ephemeral sandbox (yl-cow + yl-vmm + yld) through create, start, pause/resume, kill, wait and delete"
+    )]
+    VmSmoke(VmSmokeCommand),
 
     #[command(about = "Print containerd-shim-yuling-v2 version and runtime identifier")]
     Version,
@@ -128,6 +138,7 @@ fn is_operator_invocation(args: &[String]) -> bool {
         Some(
             "doctor"
                 | "serve-ext"
+                | "vm-smoke"
                 | "version"
                 | "--print-capabilities"
                 | "--version"

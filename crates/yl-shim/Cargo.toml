@@ -24,7 +24,10 @@ tracing.workspace = true
 tracing-appender.workspace = true
 tracing-subscriber.workspace = true
 ttrpc.workspace = true
+yl-cow.workspace = true
+yl-proto = { workspace = true, features = ["tokio"] }
 yl-shim-api.workspace = true
+yl-vmm.workspace = true
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc.workspace = true

@@ -2,6 +2,7 @@
 
 pub mod doctor;
 pub mod serve_ext;
+pub mod vm_smoke;
 
 use clap::Args;
 use std::path::PathBuf;

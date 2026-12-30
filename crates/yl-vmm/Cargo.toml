@@ -1,0 +1,15 @@
+[package]
+name = "yl-vmm"
+description = "Hypervisor abstraction for Yuling MicroVMs with a Firecracker driver"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+thiserror.workspace = true
+tokio = { workspace = true, features = ["sync"] }
+
+[lints]
+workspace = true

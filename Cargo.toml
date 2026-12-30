@@ -3,6 +3,8 @@ resolver = "2"
 members = [
     "crates/yl-shim-api",
     "crates/yl-proto",
+    "crates/yl-cow",
+    "crates/yl-vmm",
     "crates/yld",
     "crates/yl-shim",
 ]
@@ -23,14 +25,17 @@ libc = "0.2"
 protobuf = "3.7"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
-tokio = { version = "1", features = ["macros", "net", "rt-multi-thread", "signal"] }
+thiserror = "2"
+tokio = { version = "1", features = ["io-util", "macros", "net", "process", "rt-multi-thread", "signal", "time"] }
 tracing = "0.1"
 tracing-appender = "0.2"
 tracing-subscriber = { version = "0.3", features = ["env-filter", "json"] }
 ttrpc = { version = "0.10", default-features = false, features = ["async", "rustprotobuf"] }
 ttrpc-codegen = "0.7"
+yl-cow = { path = "crates/yl-cow" }
 yl-proto = { path = "crates/yl-proto" }
 yl-shim-api = { path = "crates/yl-shim-api" }
+yl-vmm = { path = "crates/yl-vmm" }
 
 [workspace.lints.rust]
 unsafe_op_in_unsafe_fn = "forbid"

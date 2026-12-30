@@ -3,5 +3,7 @@
 
 pub mod config;
 pub mod ext_api;
+pub mod guest;
 pub mod probe;
+pub mod sandbox;
 pub mod shim_v2;

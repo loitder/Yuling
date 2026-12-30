@@ -2066,11 +2066,20 @@ dependencies = [
 ]
 
 [[package]]
+name = "yl-cow"
+version = "0.1.0"
+dependencies = [
+ "libc",
+ "yl-proto",
+]
+
+[[package]]
 name = "yl-proto"
 version = "0.1.0"
 dependencies = [
  "serde",
  "serde_json",
+ "tokio",
 ]
 
 [[package]]
@@ -2091,7 +2100,10 @@ dependencies = [
  "tracing-appender",
  "tracing-subscriber",
  "ttrpc",
+ "yl-cow",
+ "yl-proto",
  "yl-shim-api",
+ "yl-vmm",
 ]
 
 [[package]]
@@ -2102,6 +2114,15 @@ dependencies = [
  "protobuf",
  "ttrpc",
  "ttrpc-codegen",
+]
+
+[[package]]
+name = "yl-vmm"
+version = "0.1.0"
+dependencies = [
+ "serde_json",
+ "thiserror 2.0.24",
+ "tokio",
 ]
 
 [[package]]

@@ -314,6 +314,66 @@ pub fn read_frame<R: Read, T: DeserializeOwned>(
     Ok(decoded)
 }
 
+/// Asynchronously encodes `message` as a 4-byte big-endian length prefix followed by UTF-8 JSON.
+///
+/// Enabled by the additive `tokio` feature so guest `yld` remains free of async runtime bloat.
+///
+/// # Errors
+///
+/// Returns [`FrameError::FrameTooLarge`] before writing any bytes if the serialized payload
+/// exceeds `limit` or `u32::MAX`, or [`FrameError::Io`] if writing to `writer` fails.
+#[cfg(feature = "tokio")]
+pub async fn write_frame_async<W, T>(
+    writer: &mut W,
+    message: &T,
+    limit: usize,
+) -> Result<(), FrameError>
+where
+    W: tokio::io::AsyncWrite + Unpin,
+    T: Serialize + Sync,
+{
+    use tokio::io::AsyncWriteExt as _;
+
+    let payload = serde_json::to_vec(message)?;
+    let size = payload.len();
+    if size == 0 || size > limit {
+        return Err(FrameError::FrameTooLarge { size, limit });
+    }
+    let len_u32 = u32::try_from(size).map_err(|_| FrameError::FrameTooLarge { size, limit })?;
+    writer.write_all(&len_u32.to_be_bytes()).await?;
+    writer.write_all(&payload).await?;
+    writer.flush().await?;
+    Ok(())
+}
+
+/// Asynchronously reads and decodes a single length-prefixed JSON frame, enforcing `limit`
+/// before allocating the payload buffer.
+///
+/// # Errors
+///
+/// Returns [`FrameError::UnexpectedEof`] if the peer closes before delivering a full frame,
+/// [`FrameError::FrameTooLarge`] if the declared length is `0` or exceeds `limit`, or
+/// [`FrameError::Codec`] if the JSON payload does not match `T`.
+#[cfg(feature = "tokio")]
+pub async fn read_frame_async<R, T>(reader: &mut R, limit: usize) -> Result<T, FrameError>
+where
+    R: tokio::io::AsyncRead + Unpin,
+    T: DeserializeOwned,
+{
+    use tokio::io::AsyncReadExt as _;
+
+    let mut header = [0_u8; 4];
+    reader.read_exact(&mut header).await?;
+    let size = u32::from_be_bytes(header) as usize;
+    if size == 0 || size > limit {
+        return Err(FrameError::FrameTooLarge { size, limit });
+    }
+    let mut payload = vec![0_u8; size];
+    reader.read_exact(&mut payload).await?;
+    let decoded = serde_json::from_slice(&payload)?;
+    Ok(decoded)
+}
+
 const _: () = {
     const fn assert_send_sync<T: Send + Sync>() {}
     assert_send_sync::<SandboxId>();
